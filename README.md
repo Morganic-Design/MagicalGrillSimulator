@@ -40,9 +40,6 @@ The game asks for Sofia Pro (Adobe Fonts) and falls back to a rounded system fon
 
 The intro plays once, then the section between the loop points repeats. Set in `MUSIC` at the top of `web/js/game.js` (`from` is the 0-based level). Only the current and next song are decoded at a time to save memory.
 
-## Signing key (not in this repo)
-The release keystore (`keystore/magical-grill-release.jks` and `keystore/keystore.properties`) is deliberately kept out of GitHub. It's in the "Magical Grill Simulator vX.Y.Z source.zip" files. To build a signed APK from this repo, put the `keystore/` folder in the project root, next to `android/`. Without it, `assembleRelease` still builds, but the APK is unsigned and won't install as an update over the existing app.
-
 ## Browser version
 - Build it with `./make_browser.sh "<output>.zip"`. It embeds all the music tracks in `js/music-data.js`, so the game (with music) works when `index.html` is opened straight from a folder, no web server needed.
 
@@ -65,6 +62,7 @@ The release keystore (`keystore/magical-grill-release.jks` and `keystore/keystor
 - Food cooks slowly with the lid off (a patty takes about 30 seconds a side). The lid makes it cook about twice as fast and warms the top side too (and melts cheese).
 - You see the side facing up. The side on the grill shows in its steam, which also comes out through the lid: faint wisps, then steady puffs, then big fluffy clouds when it's ready to flip, then grey smoke when it's getting overdone and dark smoke when it's burnt. Food stays well done for a while before it starts to burn.
 - Music: five songs in order of tempo. Spatula Serenade (≈82 BPM) plays on the menu and levels 1–5, then Spatula Speed Run (≈120 BPM) from level 6, Triple Patty Overload (≈150) from level 12, Double Cheeseburger Spell (≈150) from level 18 and The Great Soufflé Collapse (≈150, the most intense) from level 24. Each song slowly speeds up (up to 8%) before crossfading into the next; the last one keeps creeping up to +15%. The music button turns it on or off.
+- Leaderboard (button on the title and game-over screens): in the online version it's a live, shared top 10 with each player's best run, and your score posts automatically when a run ends (players need Contributor access to the page to post; Viewers can only look). In the APK and browser zip it shows your best runs on that device.
 - Rotate food with a two-finger twist, or the mouse scroll wheel.
 - Chicken goes from the shelf onto the cutting board to be sliced; patties and hot dogs go straight from the shelf onto the plate. The shelf holds 3 cooked foods.
 - Set a plate on the board first, then build the dish. Patties stack on the bun. For 2 hot dogs, put both buns down, then a hot dog in each. Toppings dropped on the food stay where they land and are scored on accuracy. Dropped on the plate but off the food (or before there's any food on the plate), they become garnishes that cost money but earn style points; buns and greens go on top of them. Dropped off the plate, they are lost for that meal.

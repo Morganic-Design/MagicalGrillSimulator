@@ -844,6 +844,7 @@ function onDown(e, p) {
   e.preventDefault();
   Object.assign(pointer, p, { type: e.pointerType || 'mouse', down: true, seen: true });
   initAudio();
+  if (LB.open) { if (time - LB.openedAt > 0.25) { LB.open = false; SFX.click(); } return; }
   if (scene === 'title') { titleDown(p); return; }
   if (scene === 'over') { overDown(p); return; }
   if (scene !== 'play') return;
@@ -1363,28 +1364,114 @@ function gameOver(why) {
   else { face = 'happy'; line = pick(['Grill-iant! You’re the toast of the patio!', 'Legendary! I’d say you’re well done, but you’re PERFECTLY done!']); }
   if (why !== 'broke' && lastFail === 'burnt' && sc < 350) { face = 'mad'; line = 'Hmph! Next time: less char, more charm.'; }
   over = { why, face, line, score: sc, orders: runOrders, born: time, newBest: sc >= best && sc > 0 };
+  postScore(sc, order ? order.level + 1 : 1, runOrders);
   setFace(face, 999); scene = 'over'; held = null; gesture = null;
   (face === 'happy' ? SFX.yay : SFX.sad)();
 }
 function overButtons() {
-  const w = 360, h = 104, y = PORTRAIT ? LH - 260 : LH - 150;
-  return [{ k: 'again', x: LW / 2 - w - 16, y, w, h }, { k: 'title', x: LW / 2 + 16, y, w, h }];
+  const w = 310, h = 104, gap = 24, y = PORTRAIT ? LH - 260 : LH - 150, x0 = LW / 2 - (w * 3 + gap * 2) / 2;
+  return ['again', 'board', 'title'].map((k, i) => ({ k, x: x0 + i * (w + gap), y, w, h }));
 }
 function overDown(p) {
   if (time - over.born < 0.8) return;
   const b = overButtons().find(b => inRect(p, b)); if (!b) return;
   SFX.click();
+  if (b.k === 'board') { openLeaderboard(); return; }
   if (b.k === 'again') newRun(); else { scene = 'title'; girl.face = 'neutral'; girl.until = 0; }
 }
+
+// ---------------------------------------------------------------- leaderboard
+// Online (claude.ai artifact): a live, shared top-10 in the artifact's database, one entry per player (their best run).
+// Elsewhere (APK, browser zip): the best runs on this device.
+const LB = { mode: 'local', status: 'local', db: null, user: null, me: null, rows: [], names: {}, mine: null, mineLoaded: false, rank: 0, posting: false, postFail: false, open: false, openedAt: 0 };
+function localRuns() { return store.get('runs', []); }
+function saveLocalRun(r) { const runs = localRuns(); runs.push(r); runs.sort((a, b) => b.score - a.score); store.set('runs', runs.slice(0, 10)); }
+async function initLeaderboard() {
+  if (!window.claude || typeof window.claude.use !== 'function') return;
+  let db = null, user = null;
+  try { [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]); } catch (e) { return; }
+  if (!db) return;
+  LB.mode = 'live'; LB.status = 'loading'; LB.db = db; LB.user = user;
+  try { LB.me = user ? await user.id() : null; } catch (e) { LB.me = null; }
+  const slow = setTimeout(() => { if (LB.status === 'loading') LB.status = 'slow'; }, 10000);
+  try {
+    db.collection('scores').orderBy('best', 'desc').limit(10).onSnapshot(snap => {
+      LB.rows = snap.docs.map(d => { const v = d.data() || {}; return { id: d.id, best: +v.best || 0, level: +v.level || 1 }; });
+      if (!snap.metadata.fromCache) { clearTimeout(slow); LB.status = 'live'; }
+      resolveNames(LB.rows.map(r => r.id));
+    }, () => { clearTimeout(slow); LB.status = 'error'; });
+    if (LB.me) db.doc('scores/' + LB.me).onSnapshot(sn => { LB.mine = sn.exists ? sn.data() : null; if (!sn.metadata.fromCache) LB.mineLoaded = true; }, () => { });
+  } catch (e) { clearTimeout(slow); LB.status = 'error'; }
+}
+async function resolveNames(ids) {
+  if (!LB.user || !ids.length) return;
+  try { const ps = await LB.user.profiles(ids); ids.forEach(id => { LB.names[id] = (ps && ps[id] && ps[id].name) || ''; }); } catch (e) { }
+}
+function lbName(id) { return id === LB.me ? 'You' : (LB.names[id] || 'Player'); }
+// called at game over: save locally, and post to the live board if it beats this player's best
+async function postScore(sc, level, orders) {
+  if (sc <= 0) return;
+  saveLocalRun({ score: sc, level, orders, at: Date.now() });
+  if (LB.mode !== 'live' || !LB.db || !LB.me) return;
+  LB.posting = true; LB.postFail = false; LB.rank = 0;
+  try {
+    const ref = LB.db.doc('scores/' + LB.me);
+    let prev = LB.mineLoaded ? LB.mine : null;
+    if (!LB.mineLoaded) { const sn = await ref.get(); prev = sn.exists ? sn.data() : null; }
+    const top = Math.max(sc, prev && +prev.best || 0);
+    if (!prev || sc > (+prev.best || 0)) await ref.set({ best: sc, level, orders, at: Date.now() });
+    const above = await LB.db.collection('scores').where('best', '>', top).get();
+    LB.rank = above.size + 1;
+  } catch (e) { LB.postFail = true; }
+  LB.posting = false;
+}
+function openLeaderboard() { LB.open = true; LB.openedAt = time; SFX.chime(); }
+function drawLeaderboard() {
+  if (!LB.open) return;
+  const a = clamp((time - LB.openedAt) * 5);
+  ctx.save(); ctx.globalAlpha = 0.6 * a; ctx.fillStyle = '#3d1026'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
+  const live = LB.mode === 'live';
+  const rows = live ? LB.rows.map(r => ({ name: lbName(r.id), score: r.best, level: r.level, me: r.id === LB.me }))
+    : localRuns().map((r, i) => ({ name: 'Run ' + new Date(r.at).toLocaleDateString(), score: r.score, level: r.level || 1, me: false }));
+  const rh = 72, cw = Math.min(LW - 60, 920), ch = 200 + Math.max(1, rows.length) * rh + 110, cx0 = LW / 2 - cw / 2, cy0 = Math.max(40, LH / 2 - ch / 2);
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(0, (1 - a) * 60);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 30; rr(cx0, cy0, cw, ch, 40); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 8; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  starPath(cx0 + 70, cy0 + 72, 30); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke();
+  text('Leaderboard', cx0 + 116, cy0 + 74, 56, '#c2417a', 'left', 900);
+  // status pill
+  const st = !live ? 'This device' : LB.status === 'live' ? 'Live' : LB.status === 'error' ? 'Offline' : 'Connecting…';
+  ctx.font = font(30, 900); const pw = ctx.measureText(st).width + (st === 'Live' ? 64 : 40), px = cx0 + cw - pw - 36;
+  rr(px, cy0 + 50, pw, 50, 25); ctx.fillStyle = st === 'Live' ? '#e3f8e8' : '#ffe9f1'; ctx.fill();
+  if (st === 'Live') { ctx.beginPath(); ctx.arc(px + 28, cy0 + 75, 9 + Math.sin(time * 5) * 2, 0, TAU); ctx.fillStyle = '#2fb35a'; ctx.fill(); }
+  text(st, px + (st === 'Live' ? 44 : 20), cy0 + 77, 30, st === 'Live' ? '#1f7a3d' : '#a3416d', 'left', 900);
+  text(live ? 'Best run of each player' : 'Best runs on this device (live board: online version)', cx0 + cw / 2, cy0 + 140, fitText(live ? 'Best run of each player' : 'Best runs on this device (live board: online version)', cw - 60, 30, 700), '#8b2c55', 'center', 700);
+  const y0 = cy0 + 190;
+  if (!rows.length) text(live && LB.status !== 'live' ? (LB.status === 'error' ? 'Couldn’t load the leaderboard.' : 'Loading…') : 'No scores yet. Be the first!', LW / 2, y0 + rh / 2, 38, '#6d2443', 'center', 800);
+  const medal = ['#ffcf33', '#cfd6e0', '#e3a06a'];
+  rows.forEach((r, i) => {
+    const y = y0 + i * rh;
+    if (r.me) { rr(cx0 + 24, y + 4, cw - 48, rh - 8, 22); ctx.fillStyle = '#ffe0ec'; ctx.fill(); }
+    if (i < 3) { ctx.beginPath(); ctx.arc(cx0 + 74, y + rh / 2, 26, 0, TAU); ctx.fillStyle = medal[i]; ctx.fill(); }
+    text(String(i + 1), cx0 + 74, y + rh / 2 + 2, 34, '#6d2443', 'center', 900);
+    const nm = r.name; text(nm, cx0 + 124, y + rh / 2 + 2, fitText(nm, cw * 0.42, 38, 800), '#6d2443', 'left', 800);
+    text('Lv ' + r.level, cx0 + cw * 0.66, y + rh / 2 + 2, 32, '#a3416d', 'center', 800);
+    starPath(cx0 + cw - 220, y + rh / 2, 18); ctx.fillStyle = '#ffcf33'; ctx.fill();
+    text(r.score.toLocaleString(), cx0 + cw - 44, y + rh / 2 + 2, 40, '#8b2c55', 'right', 900);
+  });
+  text('Tap anywhere to close', LW / 2, cy0 + ch - 50, 30, '#b46a8c', 'center', 800);
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- title
 function titleButtons() {
   const cx = LW / 2, by = PORTRAIT ? LH - 280 : 900;
   const w = 220, gap = 24, x0 = cx - (w * 3 + gap * 2) / 2;
-  const w2 = 300, x1 = cx - (w2 * 2 + gap) / 2;
-  return ['on', 'off'].map((k, i) => ({ k, x: x1 + i * (w2 + gap), y: by, w: w2, h: 84 }));
+  const w2 = 290, x1 = cx - (w2 * 3 + gap * 2) / 2;
+  return ['on', 'off', 'board'].map((k, i) => ({ k, x: x1 + i * (w2 + gap), y: by, w: w2, h: 84 }));
 }
 function titleDown(p) {
   const b = titleButtons().find(b => inRect(p, b));
+  if (b && b.k === 'board') { SFX.click(); openLeaderboard(); return; }
   if (b) { musicOn = b.k === 'on'; store.set('music', musicOn ? 'on' : 'off'); SFX.click(); if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); } return; }
   SFX.wand(); if (musicOn && !musicPlaying) { musicMode = PLAYLIST[0]; playMusic(); }
   newRun();
@@ -1934,7 +2021,7 @@ function drawOver() {
   lines.forEach((ln, i) => text(ln, bx + 40, by + 104 + i * 52, 40, '#6d2443', 'left', 800));
   ctx.restore();
   // results card
-  const cw = PORTRAIT ? 860 : 760, cx0 = PORTRAIT ? LW / 2 - cw / 2 : LW * 0.44, cy0 = PORTRAIT ? LH * 0.62 : by + bh + 40, ch = 330;
+  const cw = PORTRAIT ? 860 : 760, cx0 = PORTRAIT ? LW / 2 - cw / 2 : LW * 0.44, cy0 = PORTRAIT ? LH * 0.62 : by + bh + 40, ch = 380;
   ctx.save(); ctx.globalAlpha = a; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 24;
   rr(cx0, cy0, cw, ch, 36); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 7; ctx.strokeStyle = '#e7739f'; ctx.stroke();
   text(o.why === 'broke' ? 'Out of money!' : 'Out of hearts!', cx0 + cw / 2, cy0 + 56, 48, '#c2417a', 'center', 900);
@@ -1942,8 +2029,10 @@ function drawOver() {
   starPath(cx0 + cw / 2 - 150, cy0 + 188, 34); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke();
   text(o.score.toLocaleString(), cx0 + cw / 2 + 20, cy0 + 190, 80, '#8b2c55', 'center', 900);
   { const ln = o.orders + ' orders served  ·  Best ' + best.toLocaleString() + (o.newBest ? '  — new best!' : ''); text(ln, cx0 + cw / 2, cy0 + 278, fitText(ln, cw - 40, 32, 800), '#6d2443', 'center', 800); }
+  { const rk = LB.mode !== 'live' ? '' : LB.posting ? 'Posting to the leaderboard…' : LB.postFail ? 'Couldn\u2019t post to the leaderboard' : LB.rank ? '#' + LB.rank + ' on the leaderboard!' : '';
+    if (rk) text(rk, cx0 + cw / 2, cy0 + 332, fitText(rk, cw - 40, 36, 900), LB.rank && LB.rank <= 3 ? '#d48f12' : '#c2417a', 'center', 900); }
   ctx.restore();
-  if (time - o.born > 0.8) overButtons().forEach(b => button(b, b.k === 'again' ? 'Play again' : 'Title', b.k === 'again' ? { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 44 } : { px: 44 }));
+  if (time - o.born > 0.8) overButtons().forEach(b => button(b, b.k === 'again' ? 'Play again' : b.k === 'board' ? 'Leaderboard' : 'Title', b.k === 'again' ? { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 42 } : { px: 42 }));
 }
 
 function drawTitle() {
@@ -1953,15 +2042,15 @@ function drawTitle() {
   if (logo && logo.width) { const k = lh / logo.height; ctx.drawImage(logo, LW / 2 - logo.width * k / 2, (PORTRAIT ? 120 : 20) + bob, logo.width * k, lh); }
   const ty = PORTRAIT ? LH - 400 : 830, pulse = 1 + Math.sin(time * 4) * 0.04;
   ctx.save(); ctx.translate(LW / 2, ty); ctx.scale(pulse, pulse); text('Tap to play!', 0, 0, 64, '#fff', 'center', 900, '#c2417a', 12); ctx.restore();
-  titleButtons().forEach(b => button(b, b.k === 'off' ? 'Music off' : '♪ Music on', (b.k === 'on') === musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 34 } : { px: 34 }));
+  titleButtons().forEach(b => b.k === 'board' ? button(b, 'Leaderboard', { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 34 }) : button(b, b.k === 'off' ? 'Music off' : '♪ Music on', (b.k === 'on') === musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 34 } : { px: 34 }));
   text('Best score: ' + best.toLocaleString(), LW / 2, PORTRAIT ? LH - 120 : 1020, 40, '#fff', 'center', 900, '#c2417a', 10);
 }
 
 function draw() {
   drawBackground();
   setLogical();
-  if (scene === 'title') { drawParticles(q => q.season); drawTitle(); return; }
-  if (scene === 'over') { drawParticles(q => q.season); drawOver(); return; }
+  if (scene === 'title') { drawParticles(q => q.season); drawTitle(); drawLeaderboard(); return; }
+  if (scene === 'over') { drawParticles(q => q.season); drawOver(); drawLeaderboard(); return; }
   if (scene !== 'play') return;
   drawParticles(q => q.season);
   // ---- stations (world space)
@@ -2009,7 +2098,10 @@ layout();
 loadAssets(() => {
   const ld = document.getElementById('loading'); if (ld) { ld.style.opacity = 0; setTimeout(() => ld.remove(), 450); }
   scene = 'title';
+  initLeaderboard();
   if (window.__MGS_TEST) window.__MGS = {
+    setScore(n) { score = n; }, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
+    lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
     newOrder, goScreen, setLives(n) { lives = n; }, setMoney(n) { money = n; }, wand: s => { const g = wandGeom(s); return { tip: { ...g.tip }, end: { ...g.end }, cam: camX() }; }, toScr, scr: () => ({ S, OX, OY }), get scene() { return scene; }, boardPos: () => { const it = boardItem(); return it ? boardPos(it) : null; }, placePlate() { plate.placed = true; plate.ox = 0; plate.oy = 0; }, setOrder(o) { Object.assign(order, o); shapeCache = null; }, closeSummary,
