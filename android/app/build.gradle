@@ -22,8 +22,8 @@ android {
         applicationId 'com.magicalgrill.simulator'
         minSdk 24
         targetSdk 35
-        versionCode 25
-        versionName 'v0.1.22'
+        versionCode 26
+        versionName 'v0.1.23'
     }
 
     signingConfigs {

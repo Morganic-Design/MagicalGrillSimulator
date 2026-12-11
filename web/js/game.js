@@ -98,7 +98,7 @@ const ING = {
 const SCREEN_NAME = ['Grill', 'Prep'];
 const COOKED = ['cooked0', 'cooked1', 'cooked2'];
 const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese'],
-  [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'greens', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
+  [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
 const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
 const TOOL_TIP = {
   flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up; let go to drop it. Swipe up fast to flip!',
@@ -113,8 +113,11 @@ const TOOL_TIP_PREP = {
   knife: 'Knife: saw the blade up and down across the chicken. Every stroke is a cut.',
   sauce: TOOL_TIP.sauce
 };
-const DISH_NAME = { burger: 'Burger', hotdog: 'Hot dog', salad: 'Chicken salad' };
-const DISH_MEAT = { burger: 'patty', hotdog: 'hotdog', salad: 'chicken' };
+const DISH_NAME = { burger: 'Burger', hotdog: 'Hot dog', salad: 'Chicken salad', chickenburger: 'Chicken burger' };
+const DISH_MEAT = { burger: 'patty', hotdog: 'hotdog', salad: 'chicken', chickenburger: 'chicken' };
+// the chicken burger is built on the burger buns
+const baseDish = d => d === 'chickenburger' ? 'burger' : d;
+const isBurgerish = d => d === 'burger' || d === 'chickenburger';
 
 // ---------------------------------------------------------------- state
 let W = 0, H = 0, DPR = 1, S = 1, OX = 0, OY = 0, LW = 1080, LH = 1920, PORTRAIT = true;
@@ -138,7 +141,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.22';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.23';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -421,11 +424,53 @@ function visVal(it) {
 }
 // hot dogs are judged on their overall doneness (the average of their 4 sides), so a missed side can be caught up
 function recalcGrime() { grime = clamp(grimeMarks.reduce((a, m) => a + m.a, 0) * 0.02); }
+// the grill art's 16 vertical bars (x in grill units: art px 148.5 + 40.2·i, centre 450, R = 346.5 art px)
+const GRILL_BARS = Array.from({ length: 16 }, (_, i) => (148.5 + 40.2 * i - 450) / 346.5);
+const nearestBar = x => GRILL_BARS.reduce((b, v) => Math.abs(v - x) < Math.abs(b - x) ? v : b, GRILL_BARS[0]);
 function addGrimeMark(it, burnt) {
   const r = MEAT[it.kind].hitR * 0.75, a = rand(0, TAU), d = Math.sqrt(Math.random()) * r;
-  grimeMarks.push({ x: it.x + Math.cos(a) * d, y: it.y + Math.sin(a) * d, a: burnt ? rand(0.8, 1) : rand(0.45, 0.8), ang: rand(-0.18, 0.18), len: rand(0.06, 0.15), bend: rand(-0.02, 0.02) });
+  // gunk builds up along the grill bar under the food, running down the bar
+  grimeMarks.push({ x: nearestBar(it.x + Math.cos(a) * d), y: it.y + Math.sin(a) * d, a: burnt ? rand(0.8, 1) : rand(0.45, 0.8), ang: Math.PI / 2, len: rand(0.08, 0.2), bend: 0 });
   if (grimeMarks.length > 160) grimeMarks.shift();
   recalcGrime();
+}
+// each gunk mark is a few lumps of charred crust stuck along its bar; shapes are made once so they don't flicker
+function gunkShape(m) {
+  if (m.lumps) return m.lumps;
+  const bw = 0.03, n = 3 + Math.floor(m.len * 30), lumps = [], crumbs = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / Math.max(1, n - 1) - 0.5) * m.len + rand(-0.006, 0.006), rx = bw * rand(0.5, 0.82), ry = m.len / n * rand(0.7, 1.15);
+    const pts = []; for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + rand(-0.25, 0.25), j = rand(0.72, 1.15); pts.push([Math.cos(a) * rx * j, Math.sin(a) * ry * j]); }
+    lumps.push({ y: t, x: rand(-0.004, 0.004), pts, char: Math.random() < 0.6, cr: rand(0.35, 0.6), hi: rand(0, 1) });
+  }
+  for (let i = 0; i < Math.floor(rand(1, 4)); i++) crumbs.push({ x: rand(0.022, 0.036) * (Math.random() < 0.5 ? -1 : 1), y: rand(-0.5, 0.5) * m.len, r: rand(0.003, 0.006) });
+  return (m.lumps = { lumps, crumbs });
+}
+let gunkCache = null, gunkKey = '';
+function drawGunk(g) {
+  let key = grimeMarks.length + ':' + g.R.toFixed(1); for (const m of grimeMarks) key += ',' + Math.round(m.a * 50);
+  const R = g.R, size = Math.ceil(R * 2.1);
+  if (!gunkCache || key !== gunkKey) {
+    gunkKey = key; gunkCache = gunkCache && gunkCache.width === size ? gunkCache : document.createElement('canvas'); gunkCache.width = gunkCache.height = size;
+    const c = gunkCache.getContext('2d'); c.clearRect(0, 0, size, size);
+    c.save(); c.translate(size / 2, size / 2); c.scale(R, R); c.beginPath(); c.arc(0, 0, 0.98, 0, TAU); c.clip();
+    const poly = (L, sx, sy, k = 1) => { c.beginPath(); L.pts.forEach(([px, py], i) => (i ? c.lineTo : c.moveTo).call(c, sx + px * k, sy + py * k)); c.closePath(); };
+    for (const m of grimeMarks) {
+      const sh = gunkShape(m), a = clamp(m.a * 1.1);
+      for (const L of sh.lumps) {   // crusty base, a touch wider than the bar
+        poly(L, m.x + L.x, m.y + L.y); c.fillStyle = `rgba(44,24,12,${0.92 * a})`; c.fill();
+        c.lineWidth = 0.0035; c.strokeStyle = `rgba(20,10,5,${0.9 * a})`; c.stroke();
+      }
+      for (const L of sh.lumps) {   // crispy amber edge catching the light (upper left)
+        poly(L, m.x + L.x - 0.003, m.y + L.y - 0.003, 0.8); c.fillStyle = `rgba(150,86,38,${(0.35 + 0.3 * L.hi) * a})`; c.fill();
+        poly(L, m.x + L.x + 0.0015, m.y + L.y + 0.0015, 0.75); c.fillStyle = `rgba(52,28,14,${0.95 * a})`; c.fill();
+        if (L.char) { poly(L, m.x + L.x + 0.001, m.y + L.y + 0.002, L.cr); c.fillStyle = `rgba(10,5,3,${0.95 * a})`; c.fill(); }   // burnt-black char spot
+      }
+      for (const q of sh.crumbs) { c.beginPath(); c.arc(m.x + q.x, m.y + q.y, q.r, 0, TAU); c.fillStyle = `rgba(30,16,8,${a})`; c.fill(); }
+    }
+    c.restore();
+  }
+  ctx.drawImage(gunkCache, g.cx - size / 2, g.cy - size / 2);
 }
 function grimeNear(x, y, r) { let s = 0; for (const m of grimeMarks) if (hyp(m.x - x, m.y - y) < r) s += m.a; return s; }
 function minSide(it) { return MEAT[it.kind].quarter ? it.sides.reduce((a, b) => a + b, 0) / it.sides.length : Math.min(...it.sides); }
@@ -552,6 +597,8 @@ function menuPrice(o) {
   const n = o.n || 1, cost = COST[DISH_MEAT[o.dish]] * n + (o.dish === 'burger' ? 2 : o.dish === 'hotdog' ? n : 2) + o.tops.reduce((a, t) => a + COST[t] * topsNeed(o), 0);
   return Math.ceil(cost * 1.3) + 1 + Math.floor(o.level / 8);
 }
+// one Lettuce button: salad greens (the base) when a salad order's plate is still empty, otherwise lettuce leaves
+function shelfKey(k) { return k === 'lettuce' && order && order.dish === 'salad' && !plateBases().length ? 'greens' : k; }
 function plateDish() { const b = plateBase(); return b ? ING[b.k].dish : null; }
 function circleOverlapFrac(d, r1, r2) { // fraction of circle r1 covered by circle r2, centers d apart
   if (d >= r1 + r2) return 0;
@@ -651,14 +698,14 @@ function newOrder() {
   orderNo++;
   const hl = orderNo - 1, lv = Math.min(7, Math.floor(hl / 4));   // hl = difficulty level (no cap), lv = dish complexity
   seasonIdx = Math.floor((orderNo - 1) / 4) % 4;
-  let dish = pick(lv < 1 ? ['burger', 'hotdog'] : ['burger', 'hotdog', 'salad', 'burger']);
-  if (lastDishes.length >= 2 && lastDishes.every(d => d === dish)) dish = pick(['burger', 'hotdog', 'salad'].filter(d => d !== dish));
+  let dish = pick(lv < 1 ? ['burger', 'hotdog'] : ['burger', 'hotdog', 'salad', 'burger', 'chickenburger']);
+  if (lastDishes.length >= 2 && lastDishes.every(d => d === dish)) dish = pick(['burger', 'hotdog', 'salad', 'chickenburger'].filter(d => d !== dish));
   lastDishes.push(dish); if (lastDishes.length > 2) lastDishes.shift();
   const o = { dish, tops: [], sauces: [], start: time, stars: 0, spent: 0, level: hl, heat: Math.floor((orderNo - 1) / 2), garnish: lv >= 4 ? (lv >= 6 ? 3 : 2) : 0 };
   o.n = dish === 'burger' ? (lv >= 6 && Math.random() < 0.3 ? 3 : lv >= 2 && Math.random() < (lv >= 4 ? 0.5 : 0.35) ? 2 : 1)
     : dish === 'hotdog' ? (lv >= 2 && Math.random() < (lv >= 5 ? 0.6 : 0.4) ? 2 : 1) : 1;
   const nSauce = Math.min(3, 1 + (lv >= 2 ? 1 : 0) + (lv >= 5 ? 1 : 0));
-  if (dish === 'burger') {
+  if (isBurgerish(dish)) {
     o.tops = shuffle(BURGER_TOPS.slice()).slice(0, Math.min(5, (lv === 0 ? 0 : 1) + Math.floor(lv / 1.5) + (Math.random() < 0.5 ? 1 : 0)));
     o.sauces = shuffle(['ketchup', 'mustard', 'mayo', 'bbq', 'relish']).slice(0, nSauce).map(sc => ({ sauce: sc, shape: pick(lv < 2 ? ['heart', 'circle', 'zigzag'] : SHAPES_ROUND) }));
   } else if (dish === 'hotdog') {
@@ -672,7 +719,7 @@ function newOrder() {
     o.sauces = shuffle(['mayo', 'bbq', 'ketchup', 'mustard']).slice(0, Math.max(1, nSauce - 1)).map(sc => ({ sauce: sc, shape: pick(['swirl', 'zigzag', 'heart', 'star', 'circle']) }));
   }
   o.mult = 1 + hl * 0.1;
-  o.target = Math.round((55 * 1.5 + (dish === 'salad' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
+  o.target = Math.round((55 * 1.5 + (DISH_MEAT[dish] === 'chicken' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
   o.patience = Math.round(o.target * Math.max(1.3, 2.4 - hl * 0.018));   // after this the customer leaves
   order = o; lostSet = new Set(); plate = newPlate(); shapeCache = null;
   if (orderNo === 1) { say('Hi! I\u2019m ' + GIRL_NAME + '!', 2.6); toast('Drag food from the shelf onto the grill to start!', 4.5); }
@@ -683,7 +730,7 @@ function orderStatus() {
   const st = { base: false, meat: false, cap: false, tops: {}, sauces: [], garnish: 0 };
   if (!order || !plate) return st;
   const b = plateBase(), food = plate.layers.filter(l => !l.garnish), n = order.n || 1;
-  st.base = !!b && ING[b.k].dish === order.dish && plateBases().length >= (order.dish === 'hotdog' ? n : 1);
+  st.base = !!b && ING[b.k].dish === baseDish(order.dish) && plateBases().length >= (order.dish === 'hotdog' ? n : 1);
   st.meat = food.filter(l => l.item && l.item.kind === DISH_MEAT[order.dish]).length >= n;
   st.cap = food.some(l => l.k === 'bun_top');
   const need = topsNeed(order);
@@ -723,12 +770,17 @@ function goScreen(s, why) {
 const WAND_HEAD = { flipper: 0.15, tongs: 0.05, knife: 0.22, grillbrush: 0.1, saucebrush: 0.08 };
 const WAND_ANG = -0.33;                 // handle leans down and to the right
 const GRAB_TIME = 0.8;                  // seconds the head must rest on food to grab it
-let wandPos = [null, null], tongsClosed = false, wandPop = null;
+let wandPos = [null, null], tongsClosed = false, wandPop = null, wandFloat = null;
 function wandLen() { return PORTRAIT ? 560 : 470; }
 function wandSpawn(s) {   // centre bottom of the station, clear of the screen edge and the tool buttons
   const st = L.stage, len = wandLen() * 0.85 * 0.97, dx = -Math.sin(WAND_ANG), dy = Math.cos(WAND_ANG);
   const cx = s * LW + (PORTRAIT ? LW / 2 : st.x + st.w * 0.45);
-  return { x: cx - dx * len * 0.5, y: st.y + st.h - dy * len - 26 };
+  const p = { x: cx - dx * len * 0.5, y: st.y + st.h - dy * len - 26 };
+  // keep the whole wand (this tool's length) on screen
+  const h = wandLen(), head = WAND_HEAD[toolBy[s]] || 0.1, hw = h * 0.32 * 0.4, px = Math.cos(WAND_ANG), py = Math.sin(WAND_ANG);
+  let maxY = -1e9; for (const a of [-head * h, (1 - head) * h]) for (const b of [-hw, hw]) maxY = Math.max(maxY, p.y + dy * a + py * b);
+  if (maxY > LH - 14) p.y -= maxY - (LH - 14);
+  return p;
 }
 function wandDefault(s) { return wandSpawn(s); }
 function wandAt(s) { if (!wandPos[s]) wandPos[s] = wandDefault(s); return wandPos[s]; }
@@ -747,6 +799,26 @@ function wandHit(w, s) {
 function clampWand(s) {
   const W = wandAt(s), st = L.stage, g = wandGeom(s);
   W.x = clamp(W.x, s * LW + st.x + 50, s * LW + st.x + st.w - 50); W.y = clamp(W.y, st.y + 40, st.y + st.h - Math.max(70, g.len * g.dir.y * 0.38));
+}
+// is any part of the wand (its full drawn length and most of its width) off the screen?
+function wandOffScreen(s) {
+  const g = wandGeom(s), hw = g.h * 0.32 * 0.4, px = Math.cos(WAND_ANG), py = Math.sin(WAND_ANG), x0 = s * LW - 6, x1 = s * LW + LW + 6;
+  for (const a of [-g.head * g.h, (1 - g.head) * g.h]) for (const b of [-hw, hw]) {
+    const x = g.tip.x + g.dir.x * a + px * b, y = g.tip.y + g.dir.y * a + py * b;
+    if (x < x0 || x > x1 || y < -6 || y > LH + 6) return true;
+  }
+  return false;
+}
+// let go partly off screen: the wand floats back to its spot at the bottom centre
+function wandHomeIfOff(s, wasOff) {
+  if (!wasOff && !wandOffScreen(s)) return;
+  const W = wandAt(s); wandFloat = { s, fx: W.x, fy: W.y, to: wandSpawn(s), t0: time }; SFX.wand();
+}
+function updateWandFloat() {
+  const f = wandFloat; if (!f) return;
+  const k = clamp((time - f.t0) / 0.5), e = 1 - (1 - k) ** 3, W = wandAt(f.s);
+  W.x = f.fx + (f.to.x - f.fx) * e; W.y = f.fy + (f.to.y - f.fy) * e - Math.sin(k * Math.PI) * 40;   // a little float up on the way
+  if (k >= 1) wandFloat = null;
 }
 const toScr = w => ({ x: w.x - camX(), y: w.y });
 function toLogical(e) { return { x: (e.clientX - OX) / S, y: (e.clientY - OY) / S }; }
@@ -899,7 +971,7 @@ function onDown(e, p) {
   if (screen === 0 && inCircle(p, L.lidBtn)) { gesture.kind = 'btn'; gesture.btn = L.lidBtn; return; }
   const tc = L.toolCells[screen].find(c => inRect(p, c));
   if (tc) { gesture.kind = 'btn'; gesture.btn = tc; return; }
-  const sc = L.shelfCells[screen].find(c => inRect(p, c));
+  let sc = L.shelfCells[screen].find(c => inRect(p, c));
   if (sc && COOKED.includes(sc.k)) {
     const it = cookedCellItem(sc.k);
     if (!it) { toast(screen === 0 ? 'Scoop cooked food here from the grill.' : 'Cooked food from the grill waits here.', 2); gesture.kind = 'none'; return; }
@@ -907,6 +979,7 @@ function onDown(e, p) {
     it.st = 'held'; gesture.kind = 'drag'; SFX.pop(); return;
   }
   if (sc) {
+    sc = { ...sc, k: shelfKey(sc.k) };
     if (lostSet.has(sc.k) || ((sc.k === 'tomato' || sc.k === 'onion') && lostSet.has('s_' + sc.k) && plateDish() === 'salad')) { toast('That topping fell off — it’s gone for this meal.', 2); SFX.click(); gesture.kind = 'none'; return; }
     const cost = priceOf(sc.k);
     if (cost > money) { toast('Not enough money for that! ($' + cost + ')', 2); SFX.sad(); gesture.kind = 'none'; return; }
@@ -920,9 +993,12 @@ function onDown(e, p) {
   const fw = toWorld(p);
   if (tool === 'sauce') { if (inPlate(fw)) { startStroke(fw); return; } gesture.kind = 'maybePan'; return; }
   if (wandHit(fw, screen)) {
+    if (wandFloat && wandFloat.s === screen) wandFloat = null;   // caught it mid-float
+    const wasPressing = screen === 0 ? pressTarget : null; if (screen === 0) pressTarget = null;
     const W = wandAt(screen);
     gesture.kind = 'wand'; gesture.off = { x: W.x - fw.x, y: W.y - fw.y }; gesture.rest = { x: W.x, y: W.y };
     gesture.dwellItem = (tool === 'flipper' || tool === 'tongs') ? wandItemAt(W) : null; gesture.dwell = gesture.dwellItem ? 0.15 : 0;   // already lined up
+    gesture.pressMode = !!(screen === 0 && tool === 'flipper' && gesture.dwellItem && gesture.dwellItem === wasPressing);   // it was pressing this: keep pressing
     if (screen === 0 && lidT > 0.6 && inGrate(W)) toast('The lid is on! Tap its handle or Open to lift it.', 1.8);
     if (tool === 'knife' && screen === 1) { gesture.item = boardItemAt(W) || boardItem(); gesture.tpath = [{ ...W }]; }
     return;
@@ -991,8 +1067,17 @@ function updateWandDwell(dt) {
   if (!g || g.kind !== 'wand' || g.flicked || held || g.endDrag || !pointer.down) return;
   const tool = curTool(); if (tool !== 'flipper' && tool !== 'tongs') return;
   const it = wandItemAt(wandAt(screen));
-  if (it !== g.dwellItem) { g.dwellItem = it; g.dwell = 0; if (it && tool === 'flipper') SFX.squish(); return; }
-  if (!it) return;
+  if (it !== g.dwellItem) {
+    g.dwellItem = it; g.dwell = 0; g.pressMode = false;
+    if (it && tool === 'flipper') {
+      // brought down onto it from above = press it; brought in from below = slide under (hold to pick up)
+      const c = grillToL(it.x, it.y);
+      g.pressMode = screen === 0 && !MEAT[it.kind].quarter && wandAt(screen).y < c.y - MEAT[it.kind].hitR * L.grill.R * 0.4;   // came in through its top part
+      if (!g.pressMode) SFX.squish();
+    }
+    return;
+  }
+  if (!it || g.pressMode) return;   // pressing: no grab ring
   g.dwell += dt;
   if (g.dwell >= GRAB_TIME) { g.acted = true; wandGrab(g); }
 }
@@ -1009,7 +1094,7 @@ function onUp(e, p) {
     }
     case 'drag': dropHeld(g, tap, dt); break;
     case 'wand': {
-      const tool = curTool(), W = wandAt(screen);
+      const tool = curTool(), W = wandAt(screen), wasCarrying = !!(held && held.tool);
       if (held && held.tool) dropHeld(g, false, dt);              // letting go drops it
       else if (g.endDrag) {
         const it = g.endDrag.it, sp = toScr(W), bin = L.bins[screen];
@@ -1023,7 +1108,9 @@ function onUp(e, p) {
         if (tool === 'knife') { const it = lidT < 0.4 ? grillItemAt(W) : null; if (it) peek(it); else toast('Move the Knife onto grilled food, then tap the handle to peek inside.', 2.2); }
         else if (tool === 'flipper' || tool === 'tongs') toast('Rest the ' + (tool === 'flipper' ? 'Flipper' : 'Tongs') + ' on food and hold to grab it. Swipe up fast on the handle to flip!', 2.6);
       }
-      tongsClosed = false; clampWand(screen); break;
+      tongsClosed = false; const off = wandOffScreen(screen); clampWand(screen); wandHomeIfOff(screen, off);
+      pressTarget = screen === 0 && tool === 'flipper' && !wasCarrying && !wandFloat && g.pressMode && lidT < 0.4 ? grillItemAt(wandAt(0)) : null;   // let go while pressing: it keeps pressing
+      break;
     }
     case 'stroke': endStroke(); break;
     case 'pan': {
@@ -1176,7 +1263,7 @@ function dropHeld(g, tap, dt) {
     } else { const r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1; x = pp.x * k; y = pp.y * k; }
     plate.layers.push({ k: h.k, img: h.img, x, y, rot: ing.vert ? Math.PI / 2 + h.rot : h.rot, size });
     shapeCache = null; pay(h.k, w.x, w.y); SFX.pop();
-    if (dish !== order.dish) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2);
+    if (dish !== baseDish(order.dish)) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2);
     else if (dish === 'hotdog' && maxB > 1 && bases.length === 0) toast('This order needs 2 hot dogs: add the second bun too!', 2.4);
     return;
   }
@@ -1205,8 +1292,10 @@ function dropHeld(g, tap, dt) {
 function placeMeatOnPlate(it, w) {
   if (!plate.placed) { toast('Put a plate on the board first!', 2); return false; }
   const pp = lToPlate(w), bases = plateBases();
-  const need = { patty: 'burger', hotdog: 'hotdog', chicken: 'salad' }[it.kind];
-  if (!bases.length) { toast('Put the ' + { burger: 'bottom bun', hotdog: 'hot dog bun', salad: 'salad greens' }[need] + ' on the plate first!', 2.4); return false; }
+  // chicken goes whole on a bun (chicken burger) or sliced on the greens (salad)
+  let need = { patty: 'burger', hotdog: 'hotdog', chicken: 'salad' }[it.kind];
+  if (it.kind === 'chicken' && (bases.length ? ING[bases[0].k].dish === 'burger' : order.dish === 'chickenburger')) need = 'burger';
+  if (!bases.length) { toast('Put the ' + { burger: 'bottom bun', hotdog: 'hot dog bun', salad: 'lettuce' }[need] + ' on the plate first!', 2.4); return false; }
   if (ING[bases[0].k].dish !== need) { toast('That doesn’t go on this plate!', 2); return false; }
   const meats = plate.layers.filter(l => l.item);
   let b;
@@ -1215,9 +1304,9 @@ function placeMeatOnPlate(it, w) {
     if (meats.some(l => l.on === b)) { b = bases.find(x => !meats.some(l => l.on === x)); if (!b) { toast('Every bun already has a hot dog!', 2); return false; } }
   } else {
     b = bases[0];
-    if (meats.length >= (need === 'burger' ? 3 : 1)) { toast(need === 'burger' ? 'That’s a tall enough stack!' : 'There’s already one on the plate!', 2); return false; }
+    if (meats.length >= (need === 'burger' && it.kind === 'patty' && !meats.some(l => l.k === 'chicken') ? 3 : 1)) { toast(need === 'burger' ? 'That’s a tall enough stack!' : 'There’s already one on the plate!', 2); return false; }
   }
-  if (it.kind === 'chicken' && !it.sliced) { toast('Slice the chicken on the board first!', 2.4); return false; }
+  if (it.kind === 'chicken' && !it.sliced && need === 'salad') { toast('Slice the chicken on the board first!', 2.4); return false; }
   const sz = MEAT[it.kind].plate * (need === 'hotdog' ? b.size / ING.bun_hotdog.size : 1);
   let acc = placeAccuracy(pp, it.kind === 'hotdog' ? 0.5 : sz, b);
   if (acc < 0 && need === 'hotdog') acc = placeAccuracy({ x: b.x + (pp.x - b.x) * 0.5, y: b.y }, 0.5, b) * 0.6;   // nudged into the free bun
@@ -1324,20 +1413,20 @@ function serve() {
   const add = (t, n, ok = true) => { res.lines.push({ t, n, ok }); res.stars += n; };
   const b = plateBase(), food = plate.layers.filter(l => !l.garnish), n = o.n || 1, kind = DISH_MEAT[o.dish];
   const meats = food.filter(l => l.item && l.item.kind === kind), xn = n > 1 ? ' \u00d7' + n : '';
-  if (!b || ING[b.k].dish !== o.dish) { fail = true; add('Wrong dish!', 0, false); }
+  if (!b || ING[b.k].dish !== baseDish(o.dish)) { fail = true; add('Wrong dish!', 0, false); }
   else if (o.dish === 'hotdog' && plateBases().length < n) { fail = true; add('Needed ' + n + ' buns', 0, false); }
   if (!meats.length) { fail = true; add('Missing the ' + MEAT[kind].name.toLowerCase(), 0, false); }
   else {
     if (meats.length < n) { fail = true; add('Only ' + meats.length + ' of ' + n + ' ' + (kind === 'patty' ? 'patties' : 'hot dogs'), 0, false); }
     const mn = Math.min(...meats.map(l => minSide(l.item))), mx = Math.max(...meats.map(l => maxSide(l.item))), k = meats.length;
     if (mx >= BURNT) { burnt = true; add('Burnt ' + MEAT[kind].name.toLowerCase() + '…', 0, false); }
-    else if (o.dish === 'salad' && mn < PERFECT_LO) { fail = true; add('Pink chicken! Not safe to eat', 0, false); }
+    else if (kind === 'chicken' && mn < PERFECT_LO) { fail = true; add('Pink chicken! Not safe to eat', 0, false); }
     else if (mn < 0.5) { fail = true; add('Raw inside!', 0, false); }
     else if (mn < PERFECT_LO) { slip = true; add('A little undercooked', 5 * k, false); }
     else if (mx > PERFECT_HI) add('Well done (a bit crispy)' + xn, 12 * k);
     else add('Cooked perfectly!' + xn, 20 * k);
   }
-  if (o.dish === 'burger') { if (food.some(l => l.k === 'bun_top')) add('Top bun', 2); else { slip = true; add('Forgot the top bun', 0, false); } }
+  if (isBurgerish(o.dish)) { if (food.some(l => l.k === 'bun_top')) add('Top bun', 2); else { slip = true; add('Forgot the top bun', 0, false); } }
   const need = topsNeed(o);
   o.tops.forEach(t => { const n = food.filter(l => l.k === t).length; const nm = ING[t].name + (need > 1 ? ' ×' + need : ''); if (n >= need) add(nm, 2 * need); else { slip = true; add('Missing ' + nm.toLowerCase(), 0, false); } });
   o.sauces.forEach(r => {
@@ -1347,7 +1436,7 @@ function serve() {
   });
   const gCount = plate.layers.filter(l => l.garnish).length;
   if (o.garnish) { if (gCount >= o.garnish) add('Garnish ×' + o.garnish, 4); else { slip = true; add('Needed ' + o.garnish + ' garnishes', 0, false); } }
-  const core = res.stars, coreMax = 20 * n + (o.dish === 'burger' ? 2 : 0) + o.tops.length * 2 * need + o.sauces.length * 15 + (o.garnish ? 4 : 0);
+  const core = res.stars, coreMax = 20 * n + (isBurgerish(o.dish) ? 2 : 0) + o.tops.length * 2 * need + o.sauces.length * 15 + (o.garnish ? 4 : 0);
   const style = styleScore(); if (style > 0) add('Style points', style);
   const secs = time - o.start;
   if (!fail && !burnt) {
@@ -1391,7 +1480,7 @@ function closeSummary() {
 // ---------------------------------------------------------------- run start / game over
 function newRun() {
   money = START_MONEY; score = 0; lives = 3; runOrders = 0; orderNo = 0; lastDishes = []; lastFail = '';
-  items = []; grime = 0; grimeMarks = []; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null;
+  items = []; grime = 0; grimeMarks = []; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null;
   scene = 'play'; newOrder();
 }
 let over = null;
@@ -1605,17 +1694,31 @@ function titleDown(p) {
 }
 // ---------------------------------------------------------------- update
 function heatFlicker(t, seed = 0) { return 0.62 + 0.18 * Math.sin(t * 5.3 + seed) + 0.12 * Math.sin(t * 11.7 + seed * 2.1) + 0.08 * Math.sin(t * 23.1 + seed * 3.7); }
+// the Flipper left lying on a patty or chicken presses it: it cooks faster and sweats
+const PRESS_BOOST = 1.5;
+let pressedLast = null, pressTarget = null;   // the food you let the Flipper go on
+function pressedItem() {
+  if (scene !== 'play' || toolBy[0] !== 'flipper' || lidT > 0.4 || (wandFloat && wandFloat.s === 0)) return null;
+  if (held && held.tool) return null;
+  const g = gesture, holding = g && g.kind === 'wand' && screen === 0 && pointer.down;
+  const it = holding ? (g.pressMode ? g.dwellItem : null) : pressTarget;
+  return it && it.st === 'grill' && !MEAT[it.kind].quarter && grillItemAt(wandAt(0)) === it ? it : null;
+}
 function update(dt) {
   time += dt;
   starPulse = Math.max(0, starPulse - dt * 2); moneyPulse = Math.max(0, moneyPulse - dt * 2);
   girl.bounce = Math.max(0, girl.bounce - dt * 2.5);
   if (time > girl.until && girl.face !== 'neutral') girl.face = 'neutral';
   lidT = clamp(lidT + (lidOn ? dt : -dt) * 4);
+  updateWandFloat();
   updateMusic();
   updateWandDwell(dt);
   // camera glides to the current screen
   if (!(gesture && gesture.kind === 'pan')) { camT += (screen - camT) * Math.min(1, dt * 9); if (Math.abs(screen - camT) < 0.001) camT = screen; }
   let sizzle = 0;
+  const pressed = pressedItem();
+  if (pressed && pressed !== pressedLast) SFX.squish();
+  pressedLast = pressed;
   for (const it of items) {
     if (it.anim) { it.anim.t += dt; if (it.anim.t >= it.anim.dur) it.anim = null; }
     if (it.st !== 'grill') continue;
@@ -1628,13 +1731,17 @@ function update(dt) {
         it.down = nd; SFX.squish();
       }
     }
-    const heat = (0.55 + 0.65 * (1 - clamp(d) ** 2)) * (lidOn ? 2 : 1) * grillHeat();
+    const heat = (0.55 + 0.65 * (1 - clamp(d) ** 2)) * (lidOn ? 2 : 1) * grillHeat() * (it === pressed ? PRESS_BOOST : 1);
     it.gt = (it.gt || 0) + dt * heat; if (it.gt > 5) { it.gt = 0; addGrimeMark(it, it.sides[it.down] >= PERFECT_HI); }
     const before = it.sides[it.down];
     it.sides[it.down] += m.rate * heat * dt * (it.glaze > 0.2 ? 1.08 : 1) * (before > 1 ? 0.6 : 1); // lingers at well done
     // the lid traps heat, so the top side cooks a little too
     for (let s = 0; s < it.sides.length; s++) if (s !== it.down) { const u = it.sides[s]; it.sides[s] += m.rate * (lidOn ? 0.3 : 0.04) * heat * dt * (u > 1 ? 0.6 : 1); }
-    sizzle += 0.6 + heat * 0.4;
+    sizzle += 0.6 + heat * 0.4 + (it === pressed ? 1 : 0);
+    if (it === pressed && Math.random() < dt * 11) {   // juice beads up on the food and glistens
+      const c = grillToL(it.x, it.y), R = MEAT[it.kind].hitR * L.grill.R, a = rand(0, TAU), r = R * rand(0.55, 0.92);   // squeezed out toward the edges, around the flipper
+      particles.push({ type: 'bead', x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r * 0.85, vx: 0, vy: rand(4, 12), life: rand(1.2, 2), max: 2, size: rand(9, 17) });
+    }
     if (it.cheese) it.cheese.melt = clamp(it.cheese.melt + dt * (lidOn ? 0.35 : 0.06));
     const v = it.sides[it.down], c = grillToL(it.x, it.y);
     if (before < BURNT && v >= BURNT && !it.burnt[it.down]) {
@@ -1681,7 +1788,7 @@ function update(dt) {
   particles = particles.filter(q => q.life > 0);
   toasts = toasts.filter(t => t.until > time);
   if (scene === 'play' && order && !summary && !held && Math.floor(time * 2) !== Math.floor((time - dt) * 2)) {
-    const k = DISH_MEAT[order.dish], baseK = { burger: 'bun_bottom', hotdog: 'bun_hotdog', salad: 'greens' }[order.dish];
+    const k = DISH_MEAT[order.dish], baseK = { burger: 'bun_bottom', hotdog: 'bun_hotdog', salad: 'greens', chickenburger: 'bun_bottom' }[order.dish];
     const haveMeat = items.length > 0 || plate.layers.some(l => l.item);
     const need = (haveMeat ? 0 : priceOf(k)) + (plateBase() ? 0 : priceOf(baseK));
     if (money < need && !haveMeat) gameOver('broke');
@@ -1734,22 +1841,14 @@ function drawGrill() {
     ctx.globalAlpha = 1; ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.85, 0, TAU); ctx.fill();
     ctx.restore();
   }
-  if (grimeMarks.length) {   // black streaks of buildup where food has been cooking
-    ctx.save(); ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.98, 0, TAU); ctx.clip(); ctx.lineCap = 'round';
-    for (const m of grimeMarks) {
-      const c = grillToL(m.x, m.y), hl = m.len * g.R / 2, dx = Math.cos(m.ang) * hl, dy = Math.sin(m.ang) * hl;
-      ctx.strokeStyle = `rgba(14,8,5,${0.88 * m.a})`; ctx.lineWidth = g.R * (0.022 + 0.018 * m.a);
-      ctx.beginPath(); ctx.moveTo(c.x - dx, c.y - dy); ctx.quadraticCurveTo(c.x, c.y + m.bend * g.R, c.x + dx, c.y + dy); ctx.stroke();
-    }
-    ctx.restore();
-  }
+  if (grimeMarks.length) drawGunk(g);   // caked-on, crispy buildup along the bars where food has been cooking
   const fu = flipperUnder();
   for (const it of items) if (it.st === 'grill' && it !== fu) { const c = grillToL(it.x, it.y); drawMeat(it, c.x, c.y, MEAT[it.kind].grill * g.R, it.rot); }
   if (lidT > 0.001) drawImg(IMG.grill_lid, g.cx, g.cy - (1 - lidT) * g.R * 0.7, g.w * 0.86, 0, lidT);
 }
 function flipperUnder() {
   const g = gesture;
-  return scene === 'play' && screen === 0 && curTool() === 'flipper' && g && g.kind === 'wand' && !held && g.dwellItem ? g.dwellItem : null;
+  return scene === 'play' && screen === 0 && curTool() === 'flipper' && g && g.kind === 'wand' && !held && !g.pressMode && g.dwellItem ? g.dwellItem : null;
 }
 // on the Prep screen: ⚠️⚠️⚠️ on the grill side when something on the grill needs you
 function grillAttention() {
@@ -1909,11 +2008,11 @@ function drawTicket() {
   }
   const rows = [];
   const n = order.n || 1;
-  const parts = order.dish === 'burger' ? ['bun_bottom', ...Array(n).fill('patty'), 'bun_top'] : order.dish === 'hotdog' ? (n > 1 ? ['bun_hotdog', 'hotdog', 'bun_hotdog', 'hotdog'] : ['bun_hotdog', 'hotdog']) : ['greens', 'chicken'];
-  const blabel = order.dish === 'salad' ? 'Greens + sliced chicken' : order.dish === 'burger' ? (n > 1 ? 'Bun + ' + n + ' patties + bun' : 'Bun + patty + bun') : n > 1 ? n + ' buns + ' + n + ' hot dogs' : 'Bun + hot dog';
-  rows.push({ icons: parts, label: blabel, ok: st.base && st.meat && (order.dish !== 'burger' || st.cap) });
+  const parts = order.dish === 'chickenburger' ? ['bun_bottom', 'chicken', 'bun_top'] : order.dish === 'burger' ? ['bun_bottom', ...Array(n).fill('patty'), 'bun_top'] : order.dish === 'hotdog' ? (n > 1 ? ['bun_hotdog', 'hotdog', 'bun_hotdog', 'hotdog'] : ['bun_hotdog', 'hotdog']) : ['greens', 'chicken'];
+  const blabel = order.dish === 'chickenburger' ? 'Bun + chicken breast + bun' : order.dish === 'salad' ? 'Greens + sliced chicken' : order.dish === 'burger' ? (n > 1 ? 'Bun + ' + n + ' patties + bun' : 'Bun + patty + bun') : n > 1 ? n + ' buns + ' + n + ' hot dogs' : 'Bun + hot dog';
+  rows.push({ icons: parts, label: blabel, ok: st.base && st.meat && (!isBurgerish(order.dish) || st.cap) });
   order.tops.forEach(t => rows.push({ icons: [t], label: ING[t].name + (topsNeed(order) > 1 ? ' \u00d7' + topsNeed(order) : ''), ok: st.tops[t] }));
-  if (order.garnish) rows.push({ icons: ['lettuce'], label: 'Garnish the plate \u00d7' + order.garnish, ok: st.garnish >= order.garnish });
+  if (order.garnish) rows.push({ icons: ['pickle'], label: 'Garnish the plate \u00d7' + order.garnish, ok: st.garnish >= order.garnish });
   order.sauces.forEach((r, i) => rows.push({ sauce: r, label: SAUCES[r.sauce].name + ' ' + SHAPE_NAME[r.shape], ok: st.sauces[i] >= 0.6 }));
   const cols = T.cols === 2 && rows.length > 6 ? 3 : T.cols, perCol = Math.ceil(rows.length / cols), colW = (T.w - 20) / cols;
   const top = T.y + hh + 6, rh = Math.min(PORTRAIT ? 52 : 70, (T.h - hh - 12) / perCol), isz = rh * 0.84;
@@ -1933,7 +2032,7 @@ function drawShelf() {
   ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.fillStyle = 'rgba(255,246,250,0.95)'; ctx.fill(); ctx.restore();
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
-  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops.map(t => t.replace('s_', '')), ...(order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
+  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops.map(t => t.replace('s_', '')), ...(order.dish === 'chickenburger' ? ['chicken', 'bun_bottom', 'bun_top'] : order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
   L.shelfCells[screen].forEach(c => {
     if (COOKED.includes(c.k)) {
       const it = cookedCellItem(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, r = Math.min(c.w, c.h) * 0.42;
@@ -1944,6 +2043,7 @@ function drawShelf() {
       else text('Cooked', cx, cy, fitText('Cooked', c.w - 16, 26, 800), '#c2417a', 'center', 800);
       return;
     }
+    c = { ...c, k: shelfKey(c.k) };
     const lost = lostSet.has(c.k) || lostSet.has('s_' + c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, sz = Math.min(c.w, c.h) * (screen === 0 ? 0.78 : 0.82);
     if (needed.has(c.k) && !lost) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, sz * 0.58, 0, TAU); ctx.fillStyle = 'rgba(255,214,102,0.45)'; ctx.fill(); ctx.restore(); }
     ctx.save(); if (lost) ctx.globalAlpha = 0.25;
@@ -2033,6 +2133,15 @@ function drawParticles(filter) {
       case 'smoke': { const r = q.size * (1.8 - a); ctx.globalAlpha = a * 0.45; ctx.fillStyle = q.col; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill(); break; }
       case 'ember': { ctx.globalCompositeOperation = 'lighter'; const r = q.size * (0.6 + a * 0.6), [cr, cg, cb] = q.rgb || [255, 140, 40]; const gg = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r * 4); gg.addColorStop(0, `rgba(${Math.min(255, cr + 60)},${Math.min(255, cg + 80)},${Math.min(255, cb + 80)},1)`); gg.addColorStop(0.3, `rgba(${cr},${cg},${cb},0.8)`); gg.addColorStop(1, `rgba(${cr},${cg},${cb},0)`); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(q.x, q.y, r * 4, 0, TAU); ctx.fill(); break; }
       case 'drip': ctx.fillStyle = q.col; ctx.beginPath(); ctx.arc(q.x, q.y, q.size, 0, TAU); ctx.fill(); break;
+      case 'bead': {   // a glossy bead of juice that swells, then fades
+        const gr = Math.min(1, (q.max - q.life) / 0.35), r = q.size * (0.45 + 0.55 * gr); ctx.globalAlpha = Math.min(1, a * 2.2);
+        ctx.fillStyle = 'rgba(90,35,15,0.35)'; ctx.beginPath(); ctx.ellipse(q.x + r * 0.15, q.y + r * 0.25, r, r * 1.1, 0, 0, TAU); ctx.fill();   // little shadow
+        const bg = ctx.createRadialGradient(q.x - r * 0.3, q.y - r * 0.35, r * 0.1, q.x, q.y, r * 1.1); bg.addColorStop(0, 'rgba(255,248,225,0.95)'); bg.addColorStop(0.55, 'rgba(255,200,140,0.75)'); bg.addColorStop(1, 'rgba(190,90,40,0.8)');
+        ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(q.x, q.y, r, r * 1.1, 0, 0, TAU); ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(120,45,15,0.7)'; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(q.x - r * 0.35, q.y - r * 0.4, r * 0.3, 0, TAU); ctx.fill();
+        break;
+      }
       case 'fall': drawImg(q.img, q.x, q.y, q.size, q.rot, 1); break;
       case 'snow': ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(q.x, q.y, q.size, 0, TAU); ctx.fill(); break;
       case 'petal': ctx.translate(q.x, q.y); ctx.rotate(q.rot); ctx.fillStyle = q.col; ctx.beginPath(); ctx.ellipse(0, 0, q.size, q.size * 0.55, 0, 0, TAU); ctx.fill(); break;
@@ -2082,7 +2191,7 @@ function drawWand(s) {
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; const gg = ctx.createRadialGradient(hx, hy, 0, hx, hy, 70); gg.addColorStop(0, 'rgba(255,200,230,' + pulse + ')'); gg.addColorStop(1, 'rgba(255,200,230,0)'); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(hx, hy, 70, 0, TAU); ctx.fill(); ctx.restore();
   }
   // holding the head on food: a ring fills up until it grabs
-  if (active && gs.dwellItem && gs.dwell > 0.06 && !held) {
+  if (active && gs.dwellItem && gs.dwell > 0.06 && !held && !gs.pressMode) {
     const pr = clamp(gs.dwell / GRAB_TIME), r = 46;
     ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(g.tip.x, g.tip.y, r, 0, TAU); ctx.stroke();
     ctx.lineWidth = 8; ctx.strokeStyle = '#ff5f9c'; ctx.beginPath(); ctx.arc(g.tip.x, g.tip.y, r, -Math.PI / 2, -Math.PI / 2 + pr * TAU); ctx.stroke(); ctx.restore();
@@ -2191,7 +2300,7 @@ function draw() {
   ctx.save(); ctx.translate(-cx, 0);
   if (cx < LW * 0.999) drawGrill();
   if (cx > 1) drawPrep();
-  drawParticles(q => !q.ui && (q.type === 'smoke' || q.type === 'drip' || q.type === 'ember'));
+  drawParticles(q => !q.ui && (q.type === 'smoke' || q.type === 'drip' || q.type === 'ember' || q.type === 'bead'));
   drawArrow(L.arrows[0], 'Prep'); drawArrow(L.arrows[1], 'Grill');
   drawBin(L.bins[0]); drawBin(L.bins[1]);
   button(L.clearBtn, 'Clear', { px: PORTRAIT ? 36 : 32 });
@@ -2209,7 +2318,7 @@ function draw() {
   drawTools();
   drawHUD();
   drawGrillWarning();
-  ctx.save(); ctx.translate(-cx, 0); drawParticles(q => !q.ui && q.type !== 'smoke' && q.type !== 'drip' && q.type !== 'ember'); ctx.restore();
+  ctx.save(); ctx.translate(-cx, 0); drawParticles(q => !q.ui && q.type !== 'smoke' && q.type !== 'drip' && q.type !== 'ember' && q.type !== 'bead'); ctx.restore();
   drawParticles(q => q.ui && !q.season);
   drawHeld();
   if (tongsOnTop) { ctx.save(); ctx.translate(-camX(), 0); drawWand(screen); ctx.restore(); }
@@ -2239,7 +2348,7 @@ loadAssets(() => {
   scene = 'title';
   initLeaderboard();
   if (window.__MGS_TEST) window.__MGS = {
-    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
+    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, wandOff: sc => wandOffScreen(sc), wandFloating: () => !!wandFloat, pressed: () => { const p = pressedItem(); return p ? items.indexOf(p) : -1; }, spawn: sc => wandSpawn(sc), paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
