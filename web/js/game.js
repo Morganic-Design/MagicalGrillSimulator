@@ -141,7 +141,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.24';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.25';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -430,7 +430,7 @@ const nearestBar = x => GRILL_BARS.reduce((b, v) => Math.abs(v - x) < Math.abs(b
 function addGrimeMark(it, burnt) {
   const r = MEAT[it.kind].hitR * 0.75, a = rand(0, TAU), d = Math.sqrt(Math.random()) * r;
   // gunk builds up along the grill bar under the food, running down the bar
-  grimeMarks.push({ x: nearestBar(it.x + Math.cos(a) * d), y: it.y + Math.sin(a) * d, a: burnt ? rand(0.8, 1) : rand(0.45, 0.8), ang: Math.PI / 2, len: rand(0.08, 0.2), bend: 0 });
+  grimeMarks.push({ x: nearestBar(it.x + Math.cos(a) * d), y: it.y + Math.sin(a) * d, a: burnt ? rand(0.8, 1) : rand(0.45, 0.8), ang: Math.PI / 2, len: rand(0.08, 0.2), bend: 0, src: it.id, t: time });
   if (grimeMarks.length > 160) grimeMarks.shift();
   recalcGrime();
 }
@@ -473,6 +473,13 @@ function drawGunk(g) {
   ctx.drawImage(gunkCache, g.cx - size / 2, g.cy - size / 2);
 }
 function grimeNear(x, y, r) { let s = 0; for (const m of grimeMarks) if (hyp(m.x - x, m.y - y) < r) s += m.a; return s; }
+// gunk that food sticks to: what was already under it when it was put down (its own fresh gunk doesn't count)
+function stickyGunkUnder(it) {
+  const r = MEAT[it.kind].hitR; let s = 0;
+  for (const m of grimeMarks) if (hyp(m.x - it.x, m.y - it.y) < r && !(m.src === it.id && m.t >= (it.landed || 0))) s += m.a;
+  return s;
+}
+const landOnGrill = it => { it.landed = time; };
 function minSide(it) { return MEAT[it.kind].quarter ? it.sides.reduce((a, b) => a + b, 0) / it.sides.length : Math.min(...it.sides); }
 function maxSide(it) { return Math.max(...it.sides); }
 function newMeat(kind) {
@@ -1100,7 +1107,7 @@ function onUp(e, p) {
         const it = g.endDrag.it, sp = toScr(W), bin = L.bins[screen];
         if (inRect(sp, L.shelf) || inRect(sp, L.tabs[1])) sendToShelf(it, true);
         else if (hyp(W.x - bin.x, W.y - bin.y) < bin.r * 1.25) { held = { src: 'grill', item: it, origin: { st: 'grill', x: it.x, y: it.y }, x: sp.x, y: sp.y, tool: true }; it.st = 'held'; dropHeld(g, false, dt); }
-        else SFX.squish();
+        else { landOnGrill(it); SFX.squish(); }   // swung to a new spot
       }
       else if (g.flicked) { /* already flipped */ }
       else if (tool === 'knife' && screen === 1) { if (g.moved > 30) tryCut({ item: g.item, tpath: g.tpath }); else if (tap) toast('Saw the blade up and down across the chicken to slice it.', 2); }
@@ -1202,7 +1209,7 @@ function dropHeld(g, tap, dt) {
       back(); return;
     }
     if (h.origin.st === 'grill' && !overShelf && !inGrate(w)) { back(); toast('Move cooked food to the shelf first!', 2); return; }
-    if (inGrate(w) && lidT < 0.4) { const q = lToGrill(w); const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; SFX.squish(); return; }
+    if (inGrate(w) && lidT < 0.4) { const q = lToGrill(w); const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; landOnGrill(it); SFX.squish(); return; }
     back(); return;
   }
   // one tomato / onion button: slices on burgers and hot dogs, chopped pieces on a salad
@@ -1213,7 +1220,7 @@ function dropHeld(g, tap, dt) {
     if (screen === 0 && inGrate(w)) {
       if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
       const q = lToGrill(w), d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
-      const it = h.item; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; it.rot = h.item.rot; items.push(it);
+      const it = h.item; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; it.rot = h.item.rot; landOnGrill(it); items.push(it);
       pay(h.k, w.x, w.y);
       SFX.squish(); noise(0.5, 4000, 0.2, 0.7);
       if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Swing an end with the Tongs to turn it a quarter. Keep turning until it looks done all over!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
@@ -1327,7 +1334,7 @@ function flipItem(it) {
   if (MEAT[it.kind].quarter) { toast('Hot dogs don\u2019t flip! Grab an end with the Tongs and swing it a quarter turn.', 2.6); return; }
   if (it.anim) return;
   const c = grillToL(it.x, it.y), dog = it.kind === 'hotdog';
-  const gn = grimeNear(it.x, it.y, MEAT[it.kind].hitR);   // sticks where the grate is dirty under it
+  const gn = stickyGunkUnder(it);   // sticks only where the grate was already dirty when it was put down
   if (gn > 1.6 && Math.random() < Math.min(0.9, 0.25 + (gn - 1.6) * 0.25)) {
     it.anim = { type: 'roll', t: 0, dur: 0.25 }; popText('Stuck!', c.x, c.y - 60, '#ffe0ec');
     toast('Food is sticking! Scrub the grill with the Grill brush.', 2.4); SFX.squish(); return;
