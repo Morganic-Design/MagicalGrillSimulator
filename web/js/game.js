@@ -785,7 +785,12 @@ function spaceAction() {
   if (lidT >= 0.4) { toast('The lid is on! Tap Open to lift it.', 1.6); return; }
   if (!it || it.st !== 'grill') { toast('Line the wand up with some food first.', 1.6); return; }
   if (tool === 'flipper' || tool === 'tongs') {
-    if (MEAT[it.kind].quarter) { it.rot += Math.PI / 2; it.anim = { type: 'roll', t: 0, dur: 0.3 }; SFX.flip(); }
+    if (MEAT[it.kind].quarter) {
+      // hot dogs: Space grabs right away (no waiting for the ring) while you're holding the wand on one
+      const g = gesture;
+      if (g && g.kind === 'wand' && pointer.down && !held && !g.endDrag && g.dwellItem === it) { g.acted = true; wandGrab(g); }
+      else toast('Hold the wand on the hot dog, then press Space to grab it.', 2.2);
+    }
     else flipItem(it);
   } else if (tool === 'knife') peek(it);
 }
@@ -1121,7 +1126,7 @@ function dropHeld(g, tap, dt) {
       const it = h.item; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; it.rot = h.item.rot; items.push(it);
       pay(h.k, w.x, w.y);
       SFX.squish(); noise(0.5, 4000, 0.2, 0.7);
-      if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Swing an end with the Tongs (or press Space) to turn it a quarter. Keep turning until it looks done all over!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
+      if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Swing an end with the Tongs to turn it a quarter. Keep turning until it looks done all over!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
       return;
     }
     if (!overShelf) toast('Raw food goes on the grill!', 1.6);
