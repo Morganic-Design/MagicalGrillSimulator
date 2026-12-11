@@ -2,6 +2,8 @@
 
 A cute grilling game for browsers (phone, tablet, PC) and Android. Works in portrait and landscape.
 
+**Play online:** https://claude.ai/artifact/7pbJryKb2Ljpb1BxDdPwC4 (the latest web version; it opens for anyone the page has been shared with on claude.ai).
+
 ## Folders
 - `web/` — the game itself (HTML5 canvas). Open `web/index.html` through any web server to play in a browser.
 - `android/` — Android Studio / Gradle project that wraps `web/` in a full-screen WebView. The web files are copied into the APK at build time, so edit the game only in `web/`.
