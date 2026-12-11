@@ -98,7 +98,7 @@ const ING = {
 const SCREEN_NAME = ['Grill', 'Prep'];
 const COOKED = ['cooked0', 'cooked1', 'cooked2'];
 const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese'],
-  [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'greens', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon', 's_tomato', 's_onion']];
+  [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'greens', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
 const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
 const TOOL_TIP = {
   flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up; let go to drop it. Swipe up fast to flip!',
@@ -137,7 +137,7 @@ let items = [];            // meats on grill / board
 let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
-let grime = 0, grimeBlobs = [];
+let grime = 0, grimeBlobs = [], grimeMarks = [];
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -146,7 +146,7 @@ let particles = [];
 let toasts = [];
 let girl = { face: 'neutral', until: 0, bubble: '', bubbleUntil: 0, bounce: 0 };
 let summary = null;
-let time = 0, lastNow = 0;
+let time = 0, lastNow = 0, rt = 0, paused = false;
 let shapeCache = null, shapeCacheT = 0;
 let nextId = 1;
 let seenPrepHint = false;
@@ -185,9 +185,9 @@ function layout() {
     L.tools = { x: 14, y: LH - 124, w: LW - 28, h: 112 };
     L.stage = { x: 0, y: L.shelf.y + L.shelf.h + 8, w: LW, h: L.tools.y - 8 - (L.shelf.y + L.shelf.h + 8) };
     L.girl = { cx: LW - 96, bottom: L.tools.y + 110, h: 700 + Math.max(0, LH - 1920) * 0.4 };
-    L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h), gridCells(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h, 9)];
+    L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h), gridCells(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h, 8)];
     L.toolCells = [cellsRow(TOOLSETS[0], L.tools.x, L.tools.y, L.tools.w, L.tools.h),
-      cellsRow([...TOOLSETS[1], 'serve', 'clear'], L.tools.x, L.tools.y, L.tools.w, L.tools.h, [1, 1, 1, 1.75, 1.4])];
+      cellsRow([...TOOLSETS[1], 'serve'], L.tools.x, L.tools.y, L.tools.w, L.tools.h, [1, 1, 1, 1.9])];
   } else {
     L.btnMusic = { x: 16, y: 12, w: 200, h: 68 }; L.lives = { x: 228, y: 12, w: 210, h: 68 };
     L.tabs = [{ x: LW / 2 - 236, y: 12, w: 228, h: 68, scr: 0 }, { x: LW / 2 + 8, y: 12, w: 228, h: 68, scr: 1 }];
@@ -200,7 +200,7 @@ function layout() {
     L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x + L.shelf.w * 0.08, L.shelf.y, L.shelf.w * 0.84, L.shelf.h), cellsRow(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h)];
     const t = L.tools, hh = (t.h - 10) / 2;
     L.toolCells = [[...cellsRow(TOOLSETS[0].slice(0, 3), t.x, t.y, t.w, hh), ...cellsRow(TOOLSETS[0].slice(3), t.x + t.w / 6, t.y + hh + 10, t.w * 2 / 3, hh)],
-      [...cellsRow(TOOLSETS[1], t.x, t.y, t.w, hh), ...cellsRow(['serve', 'clear'], t.x, t.y + hh + 10, t.w, hh, [1.3, 1])]];
+      [...cellsRow(TOOLSETS[1], t.x, t.y, t.w, hh), ...cellsRow(['serve'], t.x, t.y + hh + 10, t.w, hh)]];
   }
   const st = L.stage;
   // ---- grill station (screen 0)
@@ -208,8 +208,9 @@ function layout() {
   L.grill = { cx: PORTRAIT ? LW / 2 : st.x + (st.w - 200) / 2, cy: st.y + st.h / 2 + (PORTRAIT ? 0 : 6), w: gw };
   L.grill.R = gw * 0.385; L.grill.h = gw * 771 / 900;
   L.lidBtn = PORTRAIT ? { x: LW - 82, y: st.y + 78, r: 64 } : { x: Math.min(LW - 120, L.grill.cx + gw * 0.5 + 40), y: st.y + 90, r: 62 };
-  { const r = PORTRAIT ? 70 : 64, x = PORTRAIT ? 92 : st.x + 86, y = st.y + st.h - (PORTRAIT ? 180 : 170);
+  { const r = PORTRAIT ? 70 : 64, x = PORTRAIT ? 92 : st.x + 86, y = st.y + (PORTRAIT ? 100 : 92);
     L.bins = [{ x, y, r }, { x: x + LW, y, r }]; }
+  L.clearBtn = { k: 'clear', world: true, x: LW + st.x + 22, y: st.y + st.h - (PORTRAIT ? 196 : 96), w: PORTRAIT ? 190 : 170, h: PORTRAIT ? 84 : 76 };
   L.arrows = [{ x: LW - 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 1, dir: 1 }, { x: LW + 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 0, dir: -1 }];
   // ---- prep station (screen 1, world x offset by LW)
   const b = L.board = {};
@@ -413,10 +414,19 @@ function quarterDown(it) { return ((Math.round(it.rot / (Math.PI / 2)) % 4) + 4)
 function upVal(it) { return it.sides[upSide(it)]; }
 // you see the side facing up; the side on the grill shows through steam, sparkles and smoke
 function visVal(it) {
-  if (MEAT[it.kind].quarter) { const avg = it.sides.reduce((a, b) => a + b, 0) / it.sides.length; return Math.max(avg, maxSide(it) - 0.35); }
+  if (MEAT[it.kind].quarter) { const avg = minSide(it), mx = maxSide(it); return mx > PERFECT_HI ? Math.max(avg, mx) : avg; }   // looks raw until it's cooked all round; chars if a side overcooks
   return it.sides[upSide(it)];
 }
-function minSide(it) { return Math.min(...it.sides); }
+// hot dogs are judged on their overall doneness (the average of their 4 sides), so a missed side can be caught up
+function recalcGrime() { grime = clamp(grimeMarks.reduce((a, m) => a + m.a, 0) * 0.02); }
+function addGrimeMark(it, burnt) {
+  const r = MEAT[it.kind].hitR * 0.75, a = rand(0, TAU), d = Math.sqrt(Math.random()) * r;
+  grimeMarks.push({ x: it.x + Math.cos(a) * d, y: it.y + Math.sin(a) * d, a: burnt ? rand(0.8, 1) : rand(0.45, 0.8), ang: rand(-0.18, 0.18), len: rand(0.06, 0.15), bend: rand(-0.02, 0.02) });
+  if (grimeMarks.length > 160) grimeMarks.shift();
+  recalcGrime();
+}
+function grimeNear(x, y, r) { let s = 0; for (const m of grimeMarks) if (hyp(m.x - x, m.y - y) < r) s += m.a; return s; }
+function minSide(it) { return MEAT[it.kind].quarter ? it.sides.reduce((a, b) => a + b, 0) / it.sides.length : Math.min(...it.sides); }
 function maxSide(it) { return Math.max(...it.sides); }
 function newMeat(kind) {
   return { id: nextId++, kind, sides: new Array(MEAT[kind].sides).fill(0), down: 0, glaze: 0, glazeStars: 0, cheese: null, x: 0, y: 0, rot: rand(-0.4, 0.4), st: 'grill', anim: null, sliced: false, cuts: [], burnt: [], stuckWarn: 0 };
@@ -761,7 +771,24 @@ cv.addEventListener('pointerup', endPtr);
 cv.addEventListener('pointercancel', endPtr);
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); onWheel(e); }, { passive: false });
-window.addEventListener('keydown', e => { if (scene !== 'play' || summary) return; if (e.key === 'ArrowRight') goScreen(1); if (e.key === 'ArrowLeft') goScreen(0); });
+window.addEventListener('keydown', e => {
+  if (nameBox.open) return;
+  if (e.key === 'Escape') { if (LB.open) { LB.open = false; return; } if (paused) { closePause(); return; } openPause(); return; }
+  if (scene !== 'play' || summary || paused || LB.open) return;
+  if (e.key === 'ArrowRight') goScreen(1); if (e.key === 'ArrowLeft') goScreen(0);
+  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); if (!e.repeat) spaceAction(); }
+});
+// Space: flip what the Flipper or Tongs is lined up on (hot dogs get a quarter turn); with the Knife, peek
+function spaceAction() {
+  if (!settled() || screen !== 0) return;
+  const tool = curTool(), it = lidT < 0.4 ? wandItemAt(wandAt(0)) : null;
+  if (lidT >= 0.4) { toast('The lid is on! Tap Open to lift it.', 1.6); return; }
+  if (!it || it.st !== 'grill') { toast('Line the wand up with some food first.', 1.6); return; }
+  if (tool === 'flipper' || tool === 'tongs') {
+    if (MEAT[it.kind].quarter) { it.rot += Math.PI / 2; it.anim = { type: 'roll', t: 0, dur: 0.3 }; SFX.flip(); }
+    else flipItem(it);
+  } else if (tool === 'knife') peek(it);
+}
 
 function heldOffset() { return pointer.type === 'mouse' ? 0 : -60; }
 const inCircle = (p, c) => hyp(p.x - c.x, p.y - c.y) < c.r;
@@ -844,7 +871,9 @@ function onDown(e, p) {
   e.preventDefault();
   Object.assign(pointer, p, { type: e.pointerType || 'mouse', down: true, seen: true });
   initAudio();
-  if (LB.open) { if (time - LB.openedAt > 0.25) { LB.open = false; SFX.click(); } return; }
+  if (nameBox.open) return;
+  if (LB.open) { lbDown(p); return; }
+  if (paused) { pauseDown(p); return; }
   if (scene === 'title') { titleDown(p); return; }
   if (scene === 'over') { overDown(p); return; }
   if (scene !== 'play') return;
@@ -859,6 +888,7 @@ function onDown(e, p) {
   }
   for (const b of [L.btnMusic, ...L.tabs]) if (inRect(p, b)) { gesture.kind = 'btn'; gesture.btn = b; return; }
   const ar = L.arrows[screen]; if (inCircle(toWorld(p), ar)) { gesture.kind = 'btn'; gesture.btn = ar; return; }
+  if (screen === 1 && settled() && inRect(toWorld(p), L.clearBtn)) { gesture.kind = 'btn'; gesture.btn = L.clearBtn; return; }
   if (screen === 0 && inCircle(p, L.lidBtn)) { gesture.kind = 'btn'; gesture.btn = L.lidBtn; return; }
   const tc = L.toolCells[screen].find(c => inRect(p, c));
   if (tc) { gesture.kind = 'btn'; gesture.btn = tc; return; }
@@ -870,7 +900,7 @@ function onDown(e, p) {
     it.st = 'held'; gesture.kind = 'drag'; SFX.pop(); return;
   }
   if (sc) {
-    if (lostSet.has(sc.k)) { toast('That topping fell off — it’s gone for this meal.', 2); SFX.click(); gesture.kind = 'none'; return; }
+    if (lostSet.has(sc.k) || ((sc.k === 'tomato' || sc.k === 'onion') && lostSet.has('s_' + sc.k) && plateDish() === 'salad')) { toast('That topping fell off — it’s gone for this meal.', 2); SFX.click(); gesture.kind = 'none'; return; }
     const cost = priceOf(sc.k);
     if (cost > money) { toast('Not enough money for that! ($' + cost + ')', 2); SFX.sad(); gesture.kind = 'none'; return; }
     const ing = ING[sc.k];
@@ -925,13 +955,15 @@ function onMove(e, p) {
   if (tool === 'grillbrush' && screen === 0) {
     if (!inGrate(tw) || lidT > 0.4) return;
     g.acted = true;
-    if (grime > 0.01) {
-      const before = grime; grime = Math.max(0, grime - wstep * 0.0009);
-      g.cleaned = (g.cleaned || 0) + (before - grime);
+    if (grimeMarks.length) {
+      const before = grime, q = lToGrill(tw), rad = 70 / L.grill.R;
+      for (const m of grimeMarks) if (hyp(m.x - q.x, m.y - q.y) < rad) m.a -= wstep * 0.006;
+      grimeMarks = grimeMarks.filter(m => m.a > 0.03); recalcGrime();
+      g.cleaned = (g.cleaned || 0) + Math.max(0, before - grime);
       if (g.cleaned > 0.08) { g.cleaned -= 0.08; addStars(1, tw.x, tw.y - 30); }
       if (Math.random() < 0.3) particles.push({ type: 'spark', x: tw.x, y: tw.y, vx: rand(-90, 90), vy: rand(-120, 0), life: 0.5, max: 0.5, size: rand(8, 14), rot: 0, vr: 4, col: '#fff' });
       if (time - (g.lastScrub || 0) > 0.1) { SFX.scrub(); g.lastScrub = time; }
-      if (grime <= 0.01 && before > 0.01) { toast('Sparkly clean grill!', 1.8); SFX.chime(); }
+      if (!grimeMarks.length) { toast('Sparkly clean grill!', 1.8); SFX.chime(); }
     } else if (time - (g.lastScrub || 0) > 1.2) { toast('The grill is already clean!', 1.4); g.lastScrub = time; }
     return;
   }
@@ -964,7 +996,7 @@ function onUp(e, p) {
   const dt = time - g.t0, tap = g.moved < 16 && dt < 0.4;
   switch (g.kind) {
     case 'btn': {
-      const b = g.btn, hit = b.r ? (b === L.lidBtn ? inCircle(p, b) : inCircle(toWorld(p), b)) : inRect(p, b);
+      const b = g.btn, hit = b.r ? (b === L.lidBtn ? inCircle(p, b) : inCircle(toWorld(p), b)) : inRect(b.world ? toWorld(p) : p, b);
       if (hit) pressButton(b); break;
     }
     case 'drag': dropHeld(g, tap, dt); break;
@@ -999,8 +1031,7 @@ function onUp(e, p) {
 function pressButton(b) {
   SFX.click();
   if (b === L.btnMusic) {
-    musicOn = !musicOn; store.set('music', musicOn ? 'on' : 'off');
-    if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); }
+    openPause();
   } else if (b.scr !== undefined) {
     goScreen(b.scr);
   } else if (b === L.lidBtn) {
@@ -1032,7 +1063,7 @@ function sendToShelf(it, fromGrill) {
   const free = [0, 1, 2].find(i => !shelfItem(i));
   if (free === undefined) { toast('The shelf only holds 3 cooked foods. Use one first!', 2); return false; }
   it.st = 'shelf'; it.slot = free; it.anim = null; SFX.squish();
-  if (fromGrill) { grime = clamp(grime + (maxSide(it) > BURNT ? 0.18 : 0.08)); toast(it.kind === 'chicken' ? 'On the shelf! On the Prep table, put the chicken on the board to slice it.' : 'On the shelf! Take it to the plate on the Prep table.', 2.6); }
+  if (fromGrill) { toast(it.kind === 'chicken' ? 'On the shelf! On the Prep table, put the chicken on the board to slice it.' : 'On the shelf! Take it to the plate on the Prep table.', 2.6); }
   if (grime > 0.45) toast('The grate is getting dirty. Scrub it with the Grill brush!', 3);
   return true;
 }
@@ -1079,6 +1110,8 @@ function dropHeld(g, tap, dt) {
     if (inGrate(w) && lidT < 0.4) { const q = lToGrill(w); const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; SFX.squish(); return; }
     back(); return;
   }
+  // one tomato / onion button: slices on burgers and hot dogs, chopped pieces on a salad
+  if ((h.k === 'tomato' || h.k === 'onion') && !h.item && plateDish() === 'salad') { h.k = 's_' + h.k; h.img = pick(ING[h.k].imgs || [ING[h.k].img]); }
   const ing = ING[h.k];
   // ---- raw meat from the shelf
   if (ing.type === 'meat') {
@@ -1088,7 +1121,7 @@ function dropHeld(g, tap, dt) {
       const it = h.item; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; it.rot = h.item.rot; items.push(it);
       pay(h.k, w.x, w.y);
       SFX.squish(); noise(0.5, 4000, 0.2, 0.7);
-      if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Grab an end with the Tongs and swing it a quarter turn for the next side. 4 sides = done!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
+      if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Swing an end with the Tongs (or press Space) to turn it a quarter. Keep turning until it looks done all over!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
       return;
     }
     if (!overShelf) toast('Raw food goes on the grill!', 1.6);
@@ -1197,7 +1230,8 @@ function flipItem(it) {
   if (MEAT[it.kind].quarter) { toast('Hot dogs don\u2019t flip! Grab an end with the Tongs and swing it a quarter turn.', 2.6); return; }
   if (it.anim) return;
   const c = grillToL(it.x, it.y), dog = it.kind === 'hotdog';
-  if (grime > 0.4 && Math.random() < grime * 0.8) {
+  const gn = grimeNear(it.x, it.y, MEAT[it.kind].hitR);   // sticks where the grate is dirty under it
+  if (gn > 1.6 && Math.random() < Math.min(0.9, 0.25 + (gn - 1.6) * 0.25)) {
     it.anim = { type: 'roll', t: 0, dur: 0.25 }; popText('Stuck!', c.x, c.y - 60, '#ffe0ec');
     toast('Food is sticking! Scrub the grill with the Grill brush.', 2.4); SFX.squish(); return;
   }
@@ -1349,7 +1383,7 @@ function closeSummary() {
 // ---------------------------------------------------------------- run start / game over
 function newRun() {
   money = START_MONEY; score = 0; lives = 3; runOrders = 0; orderNo = 0; lastDishes = []; lastFail = '';
-  items = []; grime = 0; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null;
+  items = []; grime = 0; grimeMarks = []; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null;
   scene = 'play'; newOrder();
 }
 let over = null;
@@ -1364,7 +1398,9 @@ function gameOver(why) {
   else { face = 'happy'; line = pick(['Grill-iant! You’re the toast of the patio!', 'Legendary! I’d say you’re well done, but you’re PERFECTLY done!']); }
   if (why !== 'broke' && lastFail === 'burnt' && sc < 350) { face = 'mad'; line = 'Hmph! Next time: less char, more charm.'; }
   over = { why, face, line, score: sc, orders: runOrders, born: time, newBest: sc >= best && sc > 0 };
-  postScore(sc, order ? order.level + 1 : 1, runOrders);
+  { const lvl = order ? order.level + 1 : 1, ord = runOrders;
+    if (sc > 0 && !playerName()) setTimeout(() => askName('Nice run! What\u2019s your name?', () => postScore(sc, lvl, ord)), 900);
+    else postScore(sc, lvl, ord); }
   setFace(face, 999); scene = 'over'; held = null; gesture = null;
   (face === 'happy' ? SFX.yay : SFX.sad)();
 }
@@ -1384,6 +1420,33 @@ function overDown(p) {
 // Online (claude.ai artifact): a live, shared top-10 in the artifact's database, one entry per player (their best run).
 // Elsewhere (APK, browser zip): the best runs on this device.
 const LB = { mode: 'local', status: 'local', db: null, user: null, me: null, rows: [], names: {}, mine: null, mineLoaded: false, rank: 0, posting: false, postFail: false, open: false, openedAt: 0 };
+// ---- player name (asked for at the first scored game over; changeable from the leaderboard)
+function cleanName(v) { return String(v || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16); }
+function playerName() { return cleanName(store.get('playerName', '')); }
+const nameBox = { open: false, el: null, input: null, cb: null };
+function askName(title, cb) {
+  if (!nameBox.el) {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;inset:0;display:none;align-items:flex-start;justify-content:center;padding-top:18vh;background:rgba(61,16,38,0.55);z-index:20;font-family:' + FONT.replace(/"/g, "'") + ';';
+    el.innerHTML = '<form style="background:#fffaf2;border:4px solid #e7739f;border-radius:22px;padding:22px 22px 18px;width:min(86vw,380px);box-shadow:0 10px 30px rgba(0,0,0,.35);text-align:center">' +
+      '<div class="t" style="color:#c2417a;font-weight:900;font-size:24px;margin-bottom:6px"></div>' +
+      '<div style="color:#8b2c55;font-weight:700;font-size:15px;margin-bottom:14px">This name shows on the leaderboard.</div>' +
+      '<input maxlength="16" autocomplete="nickname" enterkeyhint="done" placeholder="Your name" style="width:100%;box-sizing:border-box;font:inherit;font-size:22px;font-weight:800;color:#6d2443;padding:12px 14px;border:3px solid #f2a7c6;border-radius:14px;outline:none;text-align:center">' +
+      '<div style="display:flex;gap:12px;margin-top:16px"><button type="button" class="skip" style="flex:1;font:inherit;font-weight:900;font-size:18px;padding:12px;border-radius:14px;border:3px solid #e7739f;background:#fff;color:#c2417a">Skip</button>' +
+      '<button type="submit" style="flex:1.3;font:inherit;font-weight:900;font-size:18px;padding:12px;border-radius:14px;border:3px solid #d48f12;background:#ffc94a;color:#7a4300">Save</button></div></form>';
+    document.body.appendChild(el);
+    nameBox.el = el; nameBox.input = el.querySelector('input');
+    const done = v => { el.style.display = 'none'; nameBox.open = false; const cb = nameBox.cb; nameBox.cb = null; if (cb) cb(v); };
+    el.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const v = cleanName(nameBox.input.value); if (!v) { nameBox.input.focus(); return; } store.set('playerName', v); SFX.chime(); done(v); });
+    el.querySelector('.skip').addEventListener('click', () => done(null));
+    nameBox.input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); done(null); } e.stopPropagation(); });
+    el.addEventListener('pointerdown', e => e.stopPropagation());
+  }
+  nameBox.el.querySelector('.t').textContent = title;
+  nameBox.input.value = playerName();
+  nameBox.cb = cb; nameBox.open = true; nameBox.el.style.display = 'flex';
+  setTimeout(() => { try { nameBox.input.focus(); nameBox.input.select(); } catch (e) { } }, 50);
+}
 function localRuns() { return store.get('runs', []); }
 function saveLocalRun(r) { const runs = localRuns(); runs.push(r); runs.sort((a, b) => b.score - a.score); store.set('runs', runs.slice(0, 10)); }
 async function initLeaderboard() {
@@ -1396,7 +1459,7 @@ async function initLeaderboard() {
   const slow = setTimeout(() => { if (LB.status === 'loading') LB.status = 'slow'; }, 10000);
   try {
     db.collection('scores').orderBy('best', 'desc').limit(10).onSnapshot(snap => {
-      LB.rows = snap.docs.map(d => { const v = d.data() || {}; return { id: d.id, best: +v.best || 0, level: +v.level || 1 }; });
+      LB.rows = snap.docs.map(d => { const v = d.data() || {}; return { id: d.id, best: +v.best || 0, level: +v.level || 1, name: typeof v.name === 'string' ? v.name : '' }; });
       if (!snap.metadata.fromCache) { clearTimeout(slow); LB.status = 'live'; }
       resolveNames(LB.rows.map(r => r.id));
     }, () => { clearTimeout(slow); LB.status = 'error'; });
@@ -1407,11 +1470,12 @@ async function resolveNames(ids) {
   if (!LB.user || !ids.length) return;
   try { const ps = await LB.user.profiles(ids); ids.forEach(id => { LB.names[id] = (ps && ps[id] && ps[id].name) || ''; }); } catch (e) { }
 }
-function lbName(id) { return id === LB.me ? 'You' : (LB.names[id] || 'Player'); }
+function lbName(r) { const n = cleanName(r.name) || LB.names[r.id] || 'Player'; return r.id === LB.me ? n + ' (you)' : n; }
 // called at game over: save locally, and post to the live board if it beats this player's best
 async function postScore(sc, level, orders) {
   if (sc <= 0) return;
-  saveLocalRun({ score: sc, level, orders, at: Date.now() });
+  const nm = playerName();
+  saveLocalRun({ score: sc, level, orders, at: Date.now(), name: nm });
   if (LB.mode !== 'live' || !LB.db || !LB.me) return;
   LB.posting = true; LB.postFail = false; LB.rank = 0;
   try {
@@ -1419,21 +1483,33 @@ async function postScore(sc, level, orders) {
     let prev = LB.mineLoaded ? LB.mine : null;
     if (!LB.mineLoaded) { const sn = await ref.get(); prev = sn.exists ? sn.data() : null; }
     const top = Math.max(sc, prev && +prev.best || 0);
-    if (!prev || sc > (+prev.best || 0)) await ref.set({ best: sc, level, orders, at: Date.now() });
+    if (!prev || sc > (+prev.best || 0)) await ref.set({ best: sc, level, orders, at: Date.now(), name: nm });
+    else if (nm && prev.name !== nm) await ref.update({ name: nm });
     const above = await LB.db.collection('scores').where('best', '>', top).get();
     LB.rank = above.size + 1;
   } catch (e) { LB.postFail = true; }
   LB.posting = false;
 }
-function openLeaderboard() { LB.open = true; LB.openedAt = time; SFX.chime(); }
+function lbNameBtn() { const r = LB.box; return r ? { x: r.x + r.w / 2 - 200, y: r.y + r.h - 150, w: 400, h: 78 } : null; }
+function lbDown(p) {
+  if (rt - LB.openedAt < 0.25) return;
+  const nb = lbNameBtn();
+  if (nb && inRect(p, nb)) { SFX.click(); askName('Your leaderboard name', v => { if (v) renameOnBoard(v); }); return; }
+  LB.open = false; SFX.click();
+}
+async function renameOnBoard(v) {
+  if (LB.mode !== 'live' || !LB.db || !LB.me) return;
+  try { const ref = LB.db.doc('scores/' + LB.me), sn = await ref.get(); if (sn.exists) await ref.update({ name: v }); } catch (e) { }
+}
+function openLeaderboard() { LB.open = true; LB.openedAt = rt; SFX.chime(); }
 function drawLeaderboard() {
   if (!LB.open) return;
-  const a = clamp((time - LB.openedAt) * 5);
+  const a = clamp((rt - LB.openedAt) * 5);
   ctx.save(); ctx.globalAlpha = 0.6 * a; ctx.fillStyle = '#3d1026'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
   const live = LB.mode === 'live';
-  const rows = live ? LB.rows.map(r => ({ name: lbName(r.id), score: r.best, level: r.level, me: r.id === LB.me }))
-    : localRuns().map((r, i) => ({ name: 'Run ' + new Date(r.at).toLocaleDateString(), score: r.score, level: r.level || 1, me: false }));
-  const rh = 72, cw = Math.min(LW - 60, 920), ch = 200 + Math.max(1, rows.length) * rh + 110, cx0 = LW / 2 - cw / 2, cy0 = Math.max(40, LH / 2 - ch / 2);
+  const rows = live ? LB.rows.map(r => ({ name: lbName(r), score: r.best, level: r.level, me: r.id === LB.me }))
+    : localRuns().map((r, i) => ({ name: cleanName(r.name) || new Date(r.at).toLocaleDateString(), score: r.score, level: r.level || 1, me: false }));
+  const rh = 72, cw = Math.min(LW - 60, 920), ch = 200 + Math.max(1, rows.length) * rh + 200, cx0 = LW / 2 - cw / 2, cy0 = Math.max(40, LH / 2 - ch / 2);
   ctx.save(); ctx.globalAlpha = a; ctx.translate(0, (1 - a) * 60);
   ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 30; rr(cx0, cy0, cw, ch, 40); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 8; ctx.strokeStyle = '#e7739f'; ctx.stroke();
   starPath(cx0 + 70, cy0 + 72, 30); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke();
@@ -1458,7 +1534,50 @@ function drawLeaderboard() {
     starPath(cx0 + cw - 220, y + rh / 2, 18); ctx.fillStyle = '#ffcf33'; ctx.fill();
     text(r.score.toLocaleString(), cx0 + cw - 44, y + rh / 2 + 2, 40, '#8b2c55', 'right', 900);
   });
-  text('Tap anywhere to close', LW / 2, cy0 + ch - 50, 30, '#b46a8c', 'center', 800);
+  LB.box = { x: cx0, y: cy0, w: cw, h: ch };
+  { const nb = lbNameBtn(), nm = playerName(); button(nb, nm ? 'Name: ' + nm : 'Set your name', { px: 32 }); }
+  text('Tap anywhere else to close', LW / 2, cy0 + ch - 44, 28, '#b46a8c', 'center', 800);
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- pause menu (Menu button or Esc)
+let pausedAt = 0;
+function openPause() { if (scene !== 'play' || summary) return; paused = true; pausedAt = rt; held = held && held.tool ? held : held; gesture = null; pointer.down = false; }
+function closePause() { paused = false; }
+function toggleMusic() {
+  musicOn = !musicOn; store.set('music', musicOn ? 'on' : 'off');
+  if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); }
+}
+function pauseButtons() {
+  const w = PORTRAIT ? 620 : 560, h = PORTRAIT ? 110 : 96, gap = PORTRAIT ? 30 : 22, x = LW / 2 - w / 2, n = 4, y0 = LH / 2 - (n * h + (n - 1) * gap) / 2 + (PORTRAIT ? 60 : 50);
+  return ['resume', 'music', 'board', 'end'].map((k, i) => ({ k, x, y: y0 + i * (h + gap), w, h }));
+}
+function pauseDown(p) {
+  if (rt - pausedAt < 0.15) return;
+  const b = pauseButtons().find(b => inRect(p, b)); if (!b) return;
+  SFX.click();
+  if (b.k === 'resume') closePause();
+  else if (b.k === 'music') toggleMusic();
+  else if (b.k === 'board') openLeaderboard();
+  else if (b.k === 'end') { closePause(); endRun(); }
+}
+function endRun() { if (scene !== 'play') return; held = null; gameOver('quit'); }
+function drawPause() {
+  if (!paused) return;
+  const a = clamp((rt - pausedAt) * 6);
+  ctx.save(); ctx.globalAlpha = 0.62 * a; ctx.fillStyle = '#3d1026'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
+  const bs = pauseButtons(), top = bs[0].y - (PORTRAIT ? 200 : 170), bot = bs[bs.length - 1].y + bs[0].h + 60, cw = bs[0].w + 120;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 30; rr(LW / 2 - cw / 2, top, cw, bot - top, 44); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 8; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  text('Paused', LW / 2, top + (PORTRAIT ? 80 : 70), PORTRAIT ? 72 : 64, '#c2417a', 'center', 900);
+  text('Score ' + score.toLocaleString() + '  \u00b7  Level ' + (order ? order.level + 1 : 1), LW / 2, top + (PORTRAIT ? 150 : 128), 34, '#8b2c55', 'center', 800);
+  const px = PORTRAIT ? 44 : 40;
+  bs.forEach(b => {
+    if (b.k === 'resume') button(b, 'Resume', { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px });
+    else if (b.k === 'music') button(b, musicOn ? '\u266a Music: On' : '\u266a Music: Off', musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px } : { px });
+    else if (b.k === 'board') button(b, 'Leaderboard', { px });
+    else button(b, 'End run (keep score)', { c1: '#ffd6d6', c2: '#ff9f9f', border: '#c0213a', col: '#7a1020', px });
+  });
   ctx.restore();
 }
 
@@ -1502,6 +1621,7 @@ function update(dt) {
       }
     }
     const heat = (0.55 + 0.65 * (1 - clamp(d) ** 2)) * (lidOn ? 2 : 1) * grillHeat();
+    it.gt = (it.gt || 0) + dt * heat; if (it.gt > 5) { it.gt = 0; addGrimeMark(it, it.sides[it.down] >= PERFECT_HI); }
     const before = it.sides[it.down];
     it.sides[it.down] += m.rate * heat * dt * (it.glaze > 0.2 ? 1.08 : 1) * (before > 1 ? 0.6 : 1); // lingers at well done
     // the lid traps heat, so the top side cooks a little too
@@ -1606,9 +1726,13 @@ function drawGrill() {
     ctx.globalAlpha = 1; ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.85, 0, TAU); ctx.fill();
     ctx.restore();
   }
-  if (grime > 0.01) {
-    ctx.save(); ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.98, 0, TAU); ctx.clip();
-    for (const b of grimeBlobs) { const c = grillToL(b.x, b.y), r = b.r * g.R; const gg = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r); gg.addColorStop(0, `rgba(25,15,10,${0.75 * grime})`); gg.addColorStop(1, 'rgba(25,15,10,0)'); ctx.fillStyle = gg; ctx.fillRect(c.x - r, c.y - r, r * 2, r * 2); }
+  if (grimeMarks.length) {   // black streaks of buildup where food has been cooking
+    ctx.save(); ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.98, 0, TAU); ctx.clip(); ctx.lineCap = 'round';
+    for (const m of grimeMarks) {
+      const c = grillToL(m.x, m.y), hl = m.len * g.R / 2, dx = Math.cos(m.ang) * hl, dy = Math.sin(m.ang) * hl;
+      ctx.strokeStyle = `rgba(14,8,5,${0.88 * m.a})`; ctx.lineWidth = g.R * (0.022 + 0.018 * m.a);
+      ctx.beginPath(); ctx.moveTo(c.x - dx, c.y - dy); ctx.quadraticCurveTo(c.x, c.y + m.bend * g.R, c.x + dx, c.y + dy); ctx.stroke();
+    }
     ctx.restore();
   }
   const fu = flipperUnder();
@@ -1801,7 +1925,7 @@ function drawShelf() {
   ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.fillStyle = 'rgba(255,246,250,0.95)'; ctx.fill(); ctx.restore();
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
-  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops, ...(order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
+  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops.map(t => t.replace('s_', '')), ...(order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
   L.shelfCells[screen].forEach(c => {
     if (COOKED.includes(c.k)) {
       const it = cookedCellItem(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, r = Math.min(c.w, c.h) * 0.42;
@@ -1812,7 +1936,7 @@ function drawShelf() {
       else text('Cooked', cx, cy, fitText('Cooked', c.w - 16, 26, 800), '#c2417a', 'center', 800);
       return;
     }
-    const lost = lostSet.has(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, sz = Math.min(c.w, c.h) * (screen === 0 ? 0.78 : 0.82);
+    const lost = lostSet.has(c.k) || lostSet.has('s_' + c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, sz = Math.min(c.w, c.h) * (screen === 0 ? 0.78 : 0.82);
     if (needed.has(c.k) && !lost) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, sz * 0.58, 0, TAU); ctx.fillStyle = 'rgba(255,214,102,0.45)'; ctx.fill(); ctx.restore(); }
     ctx.save(); if (lost) ctx.globalAlpha = 0.25;
     drawImg(IMG[ING[c.k].img], cx, cy, sz * (ING[c.k].type === 'meat' ? 0.92 : 0.85), ING[c.k].vert ? Math.PI / 2 : 0);
@@ -1859,7 +1983,7 @@ function drawTools() {
 
 function heartPath(x, y, r) { ctx.beginPath(); ctx.moveTo(x, y + r * 0.9); ctx.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.7, y - r * 1.3, x, y - r * 0.45); ctx.bezierCurveTo(x + r * 0.7, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9); ctx.closePath(); }
 function drawHUD() {
-  button(L.btnMusic, musicOn ? '♪ On' : '♪ Off', { px: 32 });
+  button(L.btnMusic, '\u2630 Menu', { px: 32 });
   // hearts (orders you can still fail)
   const lv = L.lives;
   ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 5;
@@ -2024,7 +2148,7 @@ function drawOver() {
   const cw = PORTRAIT ? 860 : 760, cx0 = PORTRAIT ? LW / 2 - cw / 2 : LW * 0.44, cy0 = PORTRAIT ? LH * 0.62 : by + bh + 40, ch = 380;
   ctx.save(); ctx.globalAlpha = a; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 24;
   rr(cx0, cy0, cw, ch, 36); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 7; ctx.strokeStyle = '#e7739f'; ctx.stroke();
-  text(o.why === 'broke' ? 'Out of money!' : 'Out of hearts!', cx0 + cw / 2, cy0 + 56, 48, '#c2417a', 'center', 900);
+  text(o.why === 'broke' ? 'Out of money!' : o.why === 'quit' ? 'Run ended' : 'Out of hearts!', cx0 + cw / 2, cy0 + 56, 48, '#c2417a', 'center', 900);
   text('Final score', cx0 + cw / 2, cy0 + 120, 34, '#8b2c55', 'center', 800);
   starPath(cx0 + cw / 2 - 150, cy0 + 188, 34); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke();
   text(o.score.toLocaleString(), cx0 + cw / 2 + 20, cy0 + 190, 80, '#8b2c55', 'center', 900);
@@ -2061,6 +2185,7 @@ function draw() {
   drawParticles(q => !q.ui && (q.type === 'smoke' || q.type === 'drip' || q.type === 'ember'));
   drawArrow(L.arrows[0], 'Prep'); drawArrow(L.arrows[1], 'Grill');
   drawBin(L.bins[0]); drawBin(L.bins[1]);
+  button(L.clearBtn, 'Clear', { px: PORTRAIT ? 36 : 32 });
   if (cx < LW * 0.999) drawLidBtn();
   ctx.restore();
   // ---- interface (screen space)
@@ -2082,11 +2207,16 @@ function draw() {
   drawSauceCursor();
   drawToasts();
   drawSummary();
+  drawPause();
+  drawLeaderboard();
 }
 
 function frame(now) {
   const dt = Math.min(0.05, (now - (lastNow || now)) / 1000); lastNow = now;
-  update(dt); draw();
+  rt += dt;
+  if (paused && scene !== 'play') paused = false;
+  if (!paused) update(dt);
+  draw();
   requestAnimationFrame(frame);
 }
 
@@ -2100,7 +2230,7 @@ loadAssets(() => {
   scene = 'title';
   initLeaderboard();
   if (window.__MGS_TEST) window.__MGS = {
-    setScore(n) { score = n; }, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
+    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
