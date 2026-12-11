@@ -138,6 +138,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
+const VERSION = 'v0.1.22';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -2175,6 +2176,7 @@ function drawTitle() {
   ctx.save(); ctx.translate(LW / 2, ty); ctx.scale(pulse, pulse); text('Tap to play!', 0, 0, 64, '#fff', 'center', 900, '#c2417a', 12); ctx.restore();
   titleButtons().forEach(b => b.k === 'board' ? button(b, 'Leaderboard', { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 34 }) : button(b, b.k === 'off' ? 'Music off' : '♪ Music on', (b.k === 'on') === musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 34 } : { px: 34 }));
   text('Best score: ' + best.toLocaleString(), LW / 2, PORTRAIT ? LH - 120 : 1020, 40, '#fff', 'center', 900, '#c2417a', 10);
+  text(VERSION, LW - 28, LH - 28, 30, '#fff', 'right', 800, '#c2417a', 8);
 }
 
 function draw() {
