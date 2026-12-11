@@ -1,0 +1,18 @@
+# Signing key and password: kept out of the repo on purpose (they live in the source zips)
+keystore/
+*.jks
+*.keystore
+keystore.properties
+
+# Android build output and local settings
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/www/
+.gradle/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp

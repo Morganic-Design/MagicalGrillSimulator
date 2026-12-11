@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Signing details live in ../../keystore/keystore.properties (kept with the source on purpose).
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('../keystore/keystore.properties')
+if (keystoreFile.exists()) { keystoreFile.withInputStream { keystoreProps.load(it) } }
+
+// The web game in ../../web is copied into the APK's assets/www folder at build time.
+def webOut = layout.buildDirectory.dir('generated/webassets')
+tasks.register('copyWebGame', Sync) {
+    from(rootProject.file('../web')) { exclude '**/.DS_Store' }
+    into webOut.map { it.dir('www') }
+}
+
+android {
+    namespace 'com.magicalgrill.simulator'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.magicalgrill.simulator'
+        minSdk 24
+        targetSdk 35
+        versionCode 20
+        versionName 'v0.1.17'
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreProps['storeFile']) {
+                storeFile rootProject.file('../keystore/' + keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    sourceSets {
+        main { assets.srcDirs += [webOut] }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild') { dependsOn 'copyWebGame' }
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

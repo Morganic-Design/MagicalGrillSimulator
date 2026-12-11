@@ -1,0 +1,68 @@
+# Magical Grill Simulator
+
+A cute grilling game for browsers (phone, tablet, PC) and Android. Works in portrait and landscape.
+
+## Folders
+- `web/` — the game itself (HTML5 canvas). Open `web/index.html` through any web server to play in a browser.
+- `android/` — Android Studio / Gradle project that wraps `web/` in a full-screen WebView. The web files are copied into the APK at build time, so edit the game only in `web/`.
+- `keystore/` — release signing key (`magical-grill-release.jks`) and its passwords (`keystore.properties`). Back this folder up. Every future update of the Android app must be signed with this same key, or it will not install over the old version.
+
+## Run in a browser
+```
+cd web
+python3 -m http.server 8000
+```
+Then open http://localhost:8000. Music needs a web server; opening the file directly skips music.
+
+## Build the Android APK
+Needs JDK 17+ and the Android SDK (platform 35, build-tools 35.0.0).
+```
+cd android
+echo "sdk.dir=/path/to/Android/sdk" > local.properties
+./gradlew assembleRelease
+```
+The signed APK lands in `android/app/build/outputs/apk/release/app-release.apk`.
+Raise `versionCode` (whole number, +1 each release) and `versionName` in `android/app/build.gradle` for each new release. Version names use the format vX.Y.Z (e.g. v0.1.11): each part counts 0–999 with no leading zeros, and rolls over into the part to its left after 999 (v0.1.999 → v0.2.0). Release files are named "Magical Grill Simulator vX.Y.Z".
+
+## Fonts
+The game asks for Sofia Pro (Adobe Fonts) and falls back to a rounded system font. To use Sofia Pro on the web, create a web project on fonts.adobe.com with Sofia Pro Black and Bold, then uncomment the Typekit line in `web/index.html` and add your project ID. (Adobe Fonts web projects only load online.)
+
+## Music loop points
+| Order | Track | BPM | From level | File | Loop start | Loop end |
+|---|---|---|---|---|---|---|
+| 1 | Spatula Serenade | ≈82 | menu, 1 | assets/music_spatula_serenade.mp3 | 62.136 s | 155.806 s |
+| 2 | Spatula Speed Run | ≈120 | 6 | assets/music_spatula_speed_run.mp3 | 77.102 s | 141.102 s |
+| 3 | Triple Patty Overload | ≈150 | 12 | assets/music_triple_patty.mp3 | 43.329 s | 136.928 s |
+| 4 | Double Cheeseburger Spell | ≈150 | 18 | assets/music_double_cheeseburger.mp3 | 53.708 s | 130.509 s |
+| 5 | The Great Soufflé Collapse | ≈150 | 24 | assets/music_great_souffle.mp3 | 44.907 s | 147.307 s |
+
+The intro plays once, then the section between the loop points repeats. Set in `MUSIC` at the top of `web/js/game.js` (`from` is the 0-based level). Only the current and next song are decoded at a time to save memory.
+
+## Signing key (not in this repo)
+The release keystore (`keystore/magical-grill-release.jks` and `keystore/keystore.properties`) is deliberately kept out of GitHub. It's in the "Magical Grill Simulator vX.Y.Z source.zip" files. To build a signed APK from this repo, put the `keystore/` folder in the project root, next to `android/`. Without it, `assembleRelease` still builds, but the APK is unsigned and won't install as an update over the existing app.
+
+## Browser version
+- Build it with `./make_browser.sh "<output>.zip"`. It embeds all the music tracks in `js/music-data.js`, so the game (with music) works when `index.html` is opened straight from a folder, no web server needed.
+
+## How to play
+- Money buys ingredients (price tags on the shelf; plates are free). You start with $25. Customers pay for each order they're happy with, plus a tip for quality and speed. Stars are your score.
+- You have 3 hearts. A failed or burnt order costs a heart and earns no money. Lose all 3 (or run out of money) and the game ends with your final score and a comment from Char.
+- It keeps getting harder, with no cap. The level goes up with every order, but each level only makes things a little harder. The grill gets hotter every 2 orders (food cooks and burns faster, and the fire changes colour). As the levels climb, customers get less patient (a bar on the ticket drains; if it runs out they leave and you lose a heart), they want neater sauces (and from level 37 any slip costs a heart), and ingredient prices creep up while tips shrink. The fire changes colour as it gets hotter: orange, red, pink, purple, blue, white-hot.
+- Orders get more complex every 2 orders: more toppings and sauce shapes, garnish requests, double and triple burgers, and 2 hot dogs on one plate. They pay a bigger star multiplier.
+- The timer on the ticket turns green, yellow, orange, then red as time runs on. Faster orders earn a bigger tip and a speed bonus.
+- Two stations: the Grill and the Prep table. Swipe, tap the Grill/Prep tabs, or use the arrow buttons. The shelf is along the top.
+- Each station has a wand lying on the stage. Grab it by the handle (only the handle) to move it. Picking a tool pops the new wand in at the bottom centre, inside a star bubble.
+  - Flipper: slide the head under food and hold for a moment (a ring fills up) to scoop it up; let go to drop it wherever you are (grill, a Cooked spot on the shelf, or the bin). Once it's lined up under food, swipe up fast on the handle to flip.
+  - Tongs: rest the tips on food and hold to grab it. Grab near one end and you drag it by that end, so it swings around its other end. Grab near the middle and you lift the whole thing. Let go to drop it. Swipe up fast on the handle to flip (patties and chicken).
+  - Knife: saw it up and down across chicken on the board; every stroke is a cut (4 cuts). On the grill, move it onto food and tap the handle to peek inside.
+  - Bin (bottom-left of each station): drop burnt or unwanted food on it to throw it away.
+  - Grill brush: drag it over the grate when it gets dirty, or food sticks. Sauce brush: drag it over food to baste near the end of cooking for bonus stars.
+  - Sauces: the bottle points down and draws right under your finger. Trace the dotted shape on the food; extra sauce dots on the plate rim count as decoration.
+- Hot dogs have 4 sides and never flip. The side touching the grill cooks, and left in one position it will burn. Grab an end with the Tongs and swing it a quarter turn to put the next side down; all 4 sides need cooking. Turning a side right when it's done earns stars.
+- On the Prep table, warning signs flash on the grill side of the screen when something on the grill needs you: yellow when food is ready to flip or turn, red and fast when it's getting overdone.
+- Food cooks slowly with the lid off (a patty takes about 30 seconds a side). The lid makes it cook about twice as fast and warms the top side too (and melts cheese).
+- You see the side facing up. The side on the grill shows in its steam, which also comes out through the lid: faint wisps, then steady puffs, then big fluffy clouds when it's ready to flip, then grey smoke when it's getting overdone and dark smoke when it's burnt. Food stays well done for a while before it starts to burn.
+- Music: five songs in order of tempo. Spatula Serenade (≈82 BPM) plays on the menu and levels 1–5, then Spatula Speed Run (≈120 BPM) from level 6, Triple Patty Overload (≈150) from level 12, Double Cheeseburger Spell (≈150) from level 18 and The Great Soufflé Collapse (≈150, the most intense) from level 24. Each song slowly speeds up (up to 8%) before crossfading into the next; the last one keeps creeping up to +15%. The music button turns it on or off.
+- Rotate food with a two-finger twist, or the mouse scroll wheel.
+- Chicken goes from the shelf onto the cutting board to be sliced; patties and hot dogs go straight from the shelf onto the plate. The shelf holds 3 cooked foods.
+- Set a plate on the board first, then build the dish. Patties stack on the bun. For 2 hot dogs, put both buns down, then a hot dog in each. Toppings dropped on the food stay where they land and are scored on accuracy. Dropped on the plate but off the food (or before there's any food on the plate), they become garnishes that cost money but earn style points; buns and greens go on top of them. Dropped off the plate, they are lost for that meal.

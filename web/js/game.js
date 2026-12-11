@@ -1,0 +1,2021 @@
+/* Magical Grill Simulator
+   Plain HTML5 canvas game. Works in browsers (portrait + landscape) and inside the Android WebView wrapper.
+   Two stations you swipe between: the Grill and the Prep table (cutting board). */
+'use strict';
+(() => {
+
+// ---------------------------------------------------------------- basics
+const FONT = '"sofia-pro","Nunito","Varela Round","Arial Rounded MT Bold","Trebuchet MS",system-ui,sans-serif';
+const TAU = Math.PI * 2;
+const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const hyp = Math.hypot;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('mgs_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('mgs_' + k, JSON.stringify(v)); } catch (e) { } }
+};
+
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+
+// ---------------------------------------------------------------- assets
+const ASSETS = ['bg_spring', 'bg_summer', 'bg_fall', 'bg_winter', 'logo', 'board', 'plate', 'grill', 'grill_lid', 'grill_glow', 'grill_bloom',
+  'girl_neutral', 'girl_happy', 'girl_mad', 'girl_embarrassed', 'girl_upset',
+  'burger_raw', 'burger_cooking', 'burger_welldone', 'burger_burnt',
+  'hotdog_raw', 'hotdog_cooking', 'hotdog_welldone', 'hotdog_burnt',
+  'chicken_raw', 'chicken_cooking', 'chicken_welldone', 'chicken_burnt',
+  'bun_top', 'bun_bottom', 'bun_hotdog', 'salad_greens', 'salad_tomatoes_1', 'salad_tomatoes_2',
+  'salad_onions_1', 'salad_onions_2', 'salad_onions_3', 'salad_onions_4',
+  'top_bacon', 'top_cheese', 'top_lettuce', 'top_onion', 'top_pickle', 'top_tomato',
+  'wand_flipper', 'wand_tongs', 'wand_knife', 'wand_grillbrush', 'wand_saucebrush',
+  'sauce_ketchup', 'sauce_mustard', 'sauce_mayo', 'sauce_relish', 'sauce_bbq'];
+const IMG = {};
+// songs in order of tempo; each takes over at its level (index 0 = level 1) and the menu plays the first one
+const MUSIC = {
+  serenade: { url: 'assets/music_spatula_serenade.mp3', loopStart: 62.136, loopEnd: 155.806, name: 'Spatula Serenade', bpm: 82, short: 'Serenade', from: 0 },
+  speedrun: { url: 'assets/music_spatula_speed_run.mp3', loopStart: 77.102, loopEnd: 141.1021, name: 'Spatula Speed Run', bpm: 120, short: 'Speed Run', from: 5 },
+  triple: { url: 'assets/music_triple_patty.mp3', loopStart: 43.329, loopEnd: 136.928, name: 'Triple Patty Overload', bpm: 150, short: 'Triple Patty', from: 11 },
+  cheeseburger: { url: 'assets/music_double_cheeseburger.mp3', loopStart: 53.708, loopEnd: 130.5088, name: 'Double Cheeseburger Spell', bpm: 150, short: 'Cheeseburger', from: 17 },
+  souffle: { url: 'assets/music_great_souffle.mp3', loopStart: 44.907, loopEnd: 147.307, name: 'The Great Souffl\u00e9 Collapse', bpm: 150, short: 'Souffl\u00e9', from: 23 }
+};
+const PLAYLIST = Object.keys(MUSIC);
+
+function loadAssets(done) {
+  let n = 0;
+  const fill = document.getElementById('loadfill');
+  ASSETS.forEach(name => {
+    const im = new Image();
+    im.onload = im.onerror = () => {
+      n++; if (fill) fill.style.width = (n / ASSETS.length * 100) + '%';
+      if (n === ASSETS.length) done();
+    };
+    im.src = 'assets/' + name + '.webp';
+    IMG[name] = im;
+  });
+}
+
+// ---------------------------------------------------------------- game data
+const SEASONS = ['spring', 'summer', 'fall', 'winter'];
+const SEASON_NAME = { spring: 'Spring', summer: 'Summer', fall: 'Fall', winter: 'Winter' };
+const SAUCES = {
+  ketchup: { name: 'Ketchup', col: '#d42a22', dark: '#8e1410', hi: '#f26b5f' },
+  mustard: { name: 'Mustard', col: '#f2b705', dark: '#a87b00', hi: '#ffe066' },
+  mayo: { name: 'Mayo', col: '#fff6dc', dark: '#cdb27a', hi: '#ffffff' },
+  relish: { name: 'Relish', col: '#5f9124', dark: '#355812', hi: '#b6dd5c' },
+  bbq: { name: 'BBQ sauce', col: '#5c2412', dark: '#2e0f06', hi: '#9a4a28' }
+};
+const SAUCE_ORDER = ['ketchup', 'mustard', 'mayo', 'relish', 'bbq'];
+const SHAPE_NAME = { heart: 'heart', star: 'star', smiley: 'smiley', swirl: 'swirl', zigzag: 'zigzag', circle: 'circle', wave: 'wave', loops: 'loops' };
+
+// meats: sizes are fractions of grate radius (grill) / plate diameter (plate)
+const MEAT = {
+  patty: { img: 'burger', sides: 2, rate: 1 / 36, grill: 0.6, plate: 0.56, name: 'Burger patty', hitR: 0.3 },
+  hotdog: { img: 'hotdog', sides: 4, quarter: true, rate: 1 / 15, grill: 0.88, plate: 0.8, name: 'Hot dog', vert: true, hitR: 0.21 },
+  chicken: { img: 'chicken', sides: 2, rate: 1 / 48, grill: 0.74, plate: 0.6, name: 'Chicken breast', hitR: 0.35 }
+};
+// shelf ingredients
+const ING = {
+  patty: { img: 'burger_raw', type: 'meat', name: 'Patty' },
+  hotdog: { img: 'hotdog_raw', type: 'meat', name: 'Hot dog' },
+  chicken: { img: 'chicken_raw', type: 'meat', name: 'Chicken' },
+  plate: { img: 'plate', type: 'plate', name: 'Plate' },
+  bun_bottom: { img: 'bun_bottom', type: 'base', dish: 'burger', size: 0.64, name: 'Bottom bun' },
+  bun_top: { img: 'bun_top', type: 'cap', size: 0.66, name: 'Top bun' },
+  bun_hotdog: { img: 'bun_hotdog', type: 'base', dish: 'hotdog', size: 0.88, vert: true, name: 'Hot dog bun' },
+  greens: { img: 'salad_greens', type: 'base', dish: 'salad', size: 0.84, name: 'Salad greens' },
+  cheese: { img: 'top_cheese', type: 'top', size: 0.56, name: 'Cheese' },
+  lettuce: { img: 'top_lettuce', type: 'top', size: 0.7, name: 'Lettuce' },
+  tomato: { img: 'top_tomato', type: 'top', size: 0.5, name: 'Tomato' },
+  onion: { img: 'top_onion', type: 'top', size: 0.5, name: 'Onion' },
+  pickle: { img: 'top_pickle', type: 'top', size: 0.52, name: 'Pickle' },
+  bacon: { img: 'top_bacon', type: 'top', size: 0.66, name: 'Bacon' },
+  s_tomato: { img: 'salad_tomatoes_1', imgs: ['salad_tomatoes_1', 'salad_tomatoes_2'], type: 'top', size: 0.2, name: 'Tomatoes' },
+  s_onion: { img: 'salad_onions_1', imgs: ['salad_onions_1', 'salad_onions_3', 'salad_onions_4', 'salad_onions_2'], type: 'top', size: 0.19, name: 'Onions' }
+};
+const SCREEN_NAME = ['Grill', 'Prep'];
+const COOKED = ['cooked0', 'cooked1', 'cooked2'];
+const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese'],
+  [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'greens', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon', 's_tomato', 's_onion']];
+const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
+const TOOL_TIP = {
+  flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up; let go to drop it. Swipe up fast to flip!',
+  tongs: 'Tongs: rest the tips on food and hold to grab it. Grab an end to swing it around, the middle to lift it. Swipe up fast to flip!',
+  knife: 'Knife: move it onto grilled food, then tap the handle to peek inside.',
+  grillbrush: 'Grill brush: drag it over the grate to scrub it clean.',
+  saucebrush: 'Sauce brush: drag it over food to baste it in BBQ glaze.',
+  sauce: 'Draw the sauce shape with your finger. Follow the dotted guide!'
+};
+const TOOL_TIP_PREP = {
+  tongs: 'Tongs: rest the tips on the sliced chicken and hold to pick it up, then carry it to the salad.',
+  knife: 'Knife: saw the blade up and down across the chicken. Every stroke is a cut.',
+  sauce: TOOL_TIP.sauce
+};
+const DISH_NAME = { burger: 'Burger', hotdog: 'Hot dog', salad: 'Chicken salad' };
+const DISH_MEAT = { burger: 'patty', hotdog: 'hotdog', salad: 'chicken' };
+
+// ---------------------------------------------------------------- state
+let W = 0, H = 0, DPR = 1, S = 1, OX = 0, OY = 0, LW = 1080, LH = 1920, PORTRAIT = true;
+let L = {};
+let scene = 'loading';
+const GIRL_NAME = 'Char';
+const START_MONEY = 25;
+// what each shelf item costs ($)
+const COST = { patty: 4, hotdog: 3, chicken: 5, cheese: 1, plate: 0, bun_bottom: 1, bun_top: 1, bun_hotdog: 1, greens: 2, lettuce: 1, tomato: 1, onion: 1, pickle: 1, bacon: 2, s_tomato: 1, s_onion: 1 };
+let money = START_MONEY, moneyPulse = 0, starPulse = 0;   // money buys ingredients
+let score = 0, best = store.get('best', 0);              // stars earned this run = score
+let lives = 3, lifePulse = 0, runOrders = 0, lastFail = '';
+let tipsSeen = {}, binPop = 0;
+let seasonIdx = 0;
+let musicOn = store.get('music', 'chill') !== 'off', musicMode = musicOn ? 'serenade' : 'off';
+let screen = 0, camT = 0, pan = 0;   // 0 = grill, 1 = prep
+const toolBy = [store.get('toolG', 'flipper'), store.get('toolP', 'tongs')];
+let sauceSel = 'ketchup', saucePop = false;
+let items = [];            // meats on grill / board
+let plate = null;          // current plate
+let order = null, orderNo = 0, ordersServed = store.get('served', 0);
+let lostSet = new Set();
+let grime = 0, grimeBlobs = [];
+let lidOn = false, lidT = 0;
+let held = null;           // dragged thing
+let gesture = null;        // current pointer gesture
+let pointer = { x: -999, y: -999, type: 'mouse', down: false, seen: false };
+let particles = [];
+let toasts = [];
+let girl = { face: 'neutral', until: 0, bubble: '', bubbleUntil: 0, bounce: 0 };
+let summary = null;
+let time = 0, lastNow = 0;
+let shapeCache = null, shapeCacheT = 0;
+let nextId = 1;
+let seenPrepHint = false;
+if (!TOOLSETS[0].includes(toolBy[0])) toolBy[0] = 'flipper';
+if (!TOOLSETS[1].includes(toolBy[1]) || toolBy[1] === 'sauce') toolBy[1] = 'tongs';
+const curTool = () => toolBy[screen];
+const camX = () => clamp(camT * LW - pan, -LW * 0.15, LW * 1.15);
+const toWorld = p => ({ x: p.x + camX(), y: p.y });
+
+for (let i = 0; i < 16; i++) { const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 0.78; grimeBlobs.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, r: rand(0.09, 0.2) }); }
+
+// ---------------------------------------------------------------- layout
+function cellsRow(keys, x, y, w, h, widths) {
+  const total = widths ? widths.reduce((a, b) => a + b, 0) : keys.length;
+  let cx = x; return keys.map((k, i) => { const cw = w * (widths ? widths[i] : 1) / total; const c = { k, x: cx, y, w: cw, h }; cx += cw; return c; });
+}
+function gridCells(keys, x, y, w, h, cols) {
+  const rows = Math.ceil(keys.length / cols), cw = w / cols, ch = h / rows;
+  return keys.map((k, i) => ({ k, x: x + (i % cols) * cw, y: y + Math.floor(i / cols) * ch, w: cw, h: ch }));
+}
+function layout() {
+  try { wandPos = [null, null]; } catch (e) { }
+  W = window.innerWidth; H = window.innerHeight;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  PORTRAIT = H >= W;
+  if (PORTRAIT) { LW = 1080; LH = Math.round(clamp(1080 * H / W, 1920, 2500)); } else { LH = 1080; LW = Math.round(clamp(1080 * W / H, 1920, 2600)); }
+  S = Math.min(W / LW, H / LH); OX = (W - LW * S) / 2; OY = (H - LH * S) / 2;
+  L = { fontS: PORTRAIT ? 1 : 0.95 };
+  if (PORTRAIT) {
+    L.btnMusic = { x: 14, y: 14, w: 150, h: 70 }; L.lives = { x: 176, y: 14, w: 210, h: 70 };
+    L.tabs = [{ x: 394, y: 14, w: 214, h: 70, scr: 0 }, { x: 616, y: 14, w: 214, h: 70, scr: 1 }];
+    L.score = { x: LW - 14, y: 49 };
+    L.ticket = { x: 14, y: 98, w: LW - 28, h: 222, cols: 2 };
+    L.shelf = { x: 14, y: 330, w: LW - 28, h: 238 };
+    L.tools = { x: 14, y: LH - 124, w: LW - 28, h: 112 };
+    L.stage = { x: 0, y: L.shelf.y + L.shelf.h + 8, w: LW, h: L.tools.y - 8 - (L.shelf.y + L.shelf.h + 8) };
+    L.girl = { cx: LW - 96, bottom: L.tools.y + 110, h: 700 + Math.max(0, LH - 1920) * 0.4 };
+    L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h), gridCells(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h, 9)];
+    L.toolCells = [cellsRow(TOOLSETS[0], L.tools.x, L.tools.y, L.tools.w, L.tools.h),
+      cellsRow([...TOOLSETS[1], 'serve', 'clear'], L.tools.x, L.tools.y, L.tools.w, L.tools.h, [1, 1, 1, 1.75, 1.4])];
+  } else {
+    L.btnMusic = { x: 16, y: 12, w: 200, h: 68 }; L.lives = { x: 228, y: 12, w: 210, h: 68 };
+    L.tabs = [{ x: LW / 2 - 236, y: 12, w: 228, h: 68, scr: 0 }, { x: LW / 2 + 8, y: 12, w: 228, h: 68, scr: 1 }];
+    L.score = { x: LW - 16, y: 46 };
+    L.ticket = { x: 16, y: 96, w: 424, h: 478, cols: 1 };
+    L.tools = { x: 16, y: 586, w: 424, h: 230 };
+    L.shelf = { x: 452, y: 96, w: LW - 452 - 16, h: 150 };
+    L.stage = { x: 450, y: 254, w: LW - 450, h: LH - 254 - 8 };
+    L.girl = { cx: LW - 128, bottom: LH + 120, h: 780 };
+    L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x + L.shelf.w * 0.08, L.shelf.y, L.shelf.w * 0.84, L.shelf.h), cellsRow(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h)];
+    const t = L.tools, hh = (t.h - 10) / 2;
+    L.toolCells = [[...cellsRow(TOOLSETS[0].slice(0, 3), t.x, t.y, t.w, hh), ...cellsRow(TOOLSETS[0].slice(3), t.x + t.w / 6, t.y + hh + 10, t.w * 2 / 3, hh)],
+      [...cellsRow(TOOLSETS[1], t.x, t.y, t.w, hh), ...cellsRow(['serve', 'clear'], t.x, t.y + hh + 10, t.w, hh, [1.3, 1])]];
+  }
+  const st = L.stage;
+  // ---- grill station (screen 0)
+  let gw = PORTRAIT ? Math.min(1260, st.h * 1.02 * 900 / 771) : Math.min(st.w * 1.02, st.h * 1.1 * 900 / 771);
+  L.grill = { cx: PORTRAIT ? LW / 2 : st.x + (st.w - 200) / 2, cy: st.y + st.h / 2 + (PORTRAIT ? 0 : 6), w: gw };
+  L.grill.R = gw * 0.385; L.grill.h = gw * 771 / 900;
+  L.lidBtn = PORTRAIT ? { x: LW - 82, y: st.y + 78, r: 64 } : { x: Math.min(LW - 120, L.grill.cx + gw * 0.5 + 40), y: st.y + 90, r: 62 };
+  { const r = PORTRAIT ? 70 : 64, x = PORTRAIT ? 92 : st.x + 86, y = st.y + st.h - (PORTRAIT ? 180 : 170);
+    L.bins = [{ x, y, r }, { x: x + LW, y, r }]; }
+  L.arrows = [{ x: LW - 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 1, dir: 1 }, { x: LW + 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 0, dir: -1 }];
+  // ---- prep station (screen 1, world x offset by LW)
+  const b = L.board = {};
+  if (PORTRAIT) {
+    b.h = Math.min((LW - 40) / 0.624, st.h / 0.655); b.w = b.h * 0.624; b.rot = 0;
+    b.cx = LW + LW / 2; b.cy = st.y + st.h - b.h / 2 + b.h * 0.012;
+    const top = b.cy - b.h / 2 + b.h * 0.335, bot = b.cy + b.h / 2 - b.h * 0.02, mh = bot - top;
+    L.plate = { cx: b.cx, cy: top + mh * 0.64, d: Math.min(b.w * 0.72, mh * 0.66) };
+    L.cutSize = Math.min(b.w * 0.62, mh * 0.5); const hc = L.cutSize * 0.42; L.boardArea = { x0: b.cx - b.w * 0.46 + hc, x1: b.cx + b.w * 0.46 - hc, y0: top + hc, y1: bot - hc };
+    const hd = L.plate.d / 2; L.plateArea = { x0: b.cx - b.w * 0.46 + hd, x1: Math.min(b.cx + b.w * 0.46 - hd, 2 * LW - 270 - hd), y0: top + hd, y1: bot - hd };
+  } else {
+    b.h = Math.min(st.h / 0.624, 1300); b.w = b.h * 0.624; b.rot = -Math.PI / 2;
+    const right = LW - 320; b.cx = LW + right - b.h / 2; b.cy = st.y + st.h / 2;
+    const x0 = b.cx - b.h / 2 + b.h * 0.335, x1 = b.cx + b.h / 2 - b.h * 0.02, mw = x1 - x0;
+    L.plate = { cx: x0 + mw * 0.64, cy: b.cy, d: Math.min(mw * 0.66, b.w * 0.74) };
+    L.cutSize = Math.min(mw * 0.5, b.w * 0.62); const hc = L.cutSize * 0.42; L.boardArea = { x0: x0 + hc, x1: x1 - hc, y0: b.cy - b.w * 0.46 + hc, y1: b.cy + b.w * 0.46 - hc };
+    const hd = L.plate.d / 2; L.plateArea = { x0: x0 + hd, x1: x1 - hd, y0: b.cy - b.w * 0.46 + hd, y1: b.cy + b.w * 0.46 - hd };
+  }
+  // sauce popup above the sauce tool
+  const sc = L.toolCells[1].find(c => c.k === 'sauce');
+  const pw = 5 * 128, ph = 190;
+  L.saucePop = { x: clamp(sc.x + sc.w / 2 - pw / 2, 14, LW - pw - 14), y: sc.y - ph - 14, w: pw, h: ph, cells: [] };
+  SAUCE_ORDER.forEach((k, i) => L.saucePop.cells.push({ k, x: L.saucePop.x + i * 128, y: L.saucePop.y, w: 128, h: ph }));
+  shapeCache = null;
+}
+
+// ---------------------------------------------------------------- audio
+const AC = window.AudioContext || window.webkitAudioContext;
+let musicRaw = {}, musicDecoding = {};
+let actx = null, master, musicGain, sfxGain, noiseBuf, sizzleGain, squeezeGain, musicSrc = null, musicBufs = {}, musicPlaying = null;
+function initAudio() {
+  if (actx || !AC) { if (actx && actx.state === 'suspended') actx.resume(); return; }
+  try {
+    actx = new AC();
+    master = actx.createGain(); master.gain.value = 0.9; master.connect(actx.destination);
+    musicGain = actx.createGain(); musicGain.gain.value = 0.5; musicGain.connect(master);
+    sfxGain = actx.createGain(); sfxGain.gain.value = 0.8; sfxGain.connect(master);
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // looping sizzle + squeeze beds
+    const mk = (freq, q) => {
+      const s = actx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+      const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+      const g = actx.createGain(); g.gain.value = 0; s.connect(f); f.connect(g); g.connect(sfxGain); s.start(); return g;
+    };
+    sizzleGain = mk(4200, 0.7);
+    squeezeGain = mk(900, 2.5);
+    // music: fetched normally; when the page is opened straight from a folder (file://) fetch is blocked,
+    // so the browser build also ships js/music-data.js with the tracks embedded
+    const embedded = k => { const d = window.MGS_MUSIC_DATA && window.MGS_MUSIC_DATA[k]; if (!d) return Promise.reject(); const bin = atob(d), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return Promise.resolve(a.buffer); };
+    // keep every song's (small) MP3 bytes, but only decode the song that's playing and the next one, to save memory
+    PLAYLIST.forEach(k => {
+      const get = (window.MGS_MUSIC_DATA && window.MGS_MUSIC_DATA[k]) ? embedded(k) : fetch(MUSIC[k].url).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).catch(() => embedded(k));
+      get.then(b => { musicRaw[k] = b; }).catch(() => { });
+    });
+  } catch (e) { actx = null; }
+}
+function wantTrack() {
+  if (scene !== 'play' || !order) return PLAYLIST[0];
+  let k = PLAYLIST[0]; for (const t of PLAYLIST) if (order.level >= MUSIC[t].from) k = t; return k;
+}
+// the music slowly speeds up through each song (up to +8%) before the next, faster song takes over; the last keeps creeping up to +15%
+function wantRate(k) {
+  if (scene !== 'play' || !order) return 1;
+  const i = PLAYLIST.indexOf(k), from = MUSIC[k].from, next = PLAYLIST[i + 1];
+  if (next) return 1 + 0.08 * clamp((order.level - from) / Math.max(1, MUSIC[next].from - from));
+  return 1 + Math.min(0.15, (order.level - from) * 0.01);
+}
+function stopMusic(fade = 0) {
+  if (!musicSrc) return;
+  const src = musicSrc, g = src._gain; musicSrc = null; musicPlaying = null;
+  if (fade && g && actx) { const t = actx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + fade); try { src.stop(t + fade + 0.05); } catch (e) { } }
+  else { try { src.stop(); } catch (e) { } }
+}
+function ensureMusic(k) {
+  if (!k || musicBufs[k] || musicDecoding[k] || !musicRaw[k] || !actx) return;
+  musicDecoding[k] = true;
+  actx.decodeAudioData(musicRaw[k].slice(0)).then(buf => { musicBufs[k] = buf; musicDecoding[k] = false; }).catch(() => { musicDecoding[k] = false; });
+}
+function updateMusic() {
+  if (!actx || !musicOn || actx.state !== 'running') return;
+  const want = wantTrack(), next = PLAYLIST[PLAYLIST.indexOf(want) + 1];
+  ensureMusic(want); ensureMusic(next);
+  for (const k in musicBufs) if (k !== want && k !== next && k !== musicPlaying && k !== PLAYLIST[0]) delete musicBufs[k];   // free songs we're done with
+  if (musicPlaying !== want && musicBufs[want]) { const was = musicPlaying; musicMode = want; playMusic(was ? 2.5 : 0); if (was && scene === 'play') toast('\u266a Now playing: ' + MUSIC[want].name, 2.6); }
+  else if (musicSrc && musicPlaying === want) {
+    const r = wantRate(want); if (Math.abs(musicSrc.playbackRate.value - r) > 0.002) musicSrc.playbackRate.setTargetAtTime(r, actx.currentTime, 2);
+  }
+}
+// fade > 0 crossfades from the song that's playing into the new one
+function playMusic(fade = 0) {
+  if (!actx) return;
+  stopMusic(fade);
+  const m = MUSIC[musicMode], buf = musicBufs[musicMode];
+  if (!m || !buf) return;
+  const s = actx.createBufferSource(); s.buffer = buf; s.loop = true;
+  s.loopStart = m.loopStart; s.loopEnd = Math.min(m.loopEnd, buf.duration);
+  s.playbackRate.value = wantRate(musicMode);
+  const g = actx.createGain(); s.connect(g); g.connect(musicGain); s._gain = g;
+  if (fade) { const t = actx.currentTime; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + fade); }
+  s.start(); musicSrc = s; musicPlaying = musicMode;
+}
+function tone(f, dur, type = 'sine', vol = 0.2, f2 = null, delay = 0) {
+  if (!actx) return; const t0 = actx.currentTime + delay;
+  const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(sfxGain); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(dur, freq, vol = 0.2, q = 1, type = 'bandpass', freq2 = null) {
+  if (!actx) return; const t0 = actx.currentTime;
+  const s = actx.createBufferSource(); s.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t0); f.Q.value = q;
+  if (freq2) f.frequency.exponentialRampToValueAtTime(freq2, t0 + dur);
+  const g = actx.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  s.connect(f); f.connect(g); g.connect(sfxGain); s.start(t0, rand(0, 1)); s.stop(t0 + dur + 0.05);
+}
+const SFX = {
+  pop() { tone(520, 0.1, 'sine', 0.25, 880); },
+  squish() { tone(240, 0.14, 'triangle', 0.25, 110); noise(0.1, 700, 0.15, 1); },
+  flip() { noise(0.22, 600, 0.25, 1.2, 'bandpass', 2600); tone(330, 0.12, 'sine', 0.08, 660); },
+  chime() { tone(1046, 0.25, 'triangle', 0.14); tone(1568, 0.35, 'triangle', 0.12, null, 0.07); },
+  star() { tone(1318, 0.12, 'sine', 0.1, 1760); },
+  chop() { noise(0.06, 3500, 0.35, 1, 'highpass'); tone(180, 0.06, 'square', 0.08, 90); },
+  scrub() { noise(0.09, 2500, 0.12, 0.6); },
+  lid() { tone(170, 0.18, 'square', 0.07, 120); noise(0.12, 1500, 0.15, 1); },
+  sad() { tone(392, 0.25, 'sawtooth', 0.06); tone(330, 0.25, 'sawtooth', 0.06, null, 0.22); tone(262, 0.45, 'sawtooth', 0.06, 240, 0.44); },
+  yay() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.22, 'triangle', 0.13, null, i * 0.08)); },
+  fall() { tone(600, 0.4, 'sine', 0.12, 150); },
+  click() { tone(900, 0.05, 'square', 0.05); },
+  wand() { [1568, 2093, 2637].forEach((f, i) => tone(f, 0.15, 'sine', 0.06, null, i * 0.04)); }
+};
+
+// ---------------------------------------------------------------- helpers: drawing
+function setLogical() { ctx.setTransform(DPR * S, 0, 0, DPR * S, DPR * OX, DPR * OY); }
+function drawImg(img, x, y, size, rot = 0, alpha = 1, sx = 1, sy = 1) {
+  if (!img || !img.width) return;
+  const k = size / Math.max(img.width, img.height);
+  ctx.save(); ctx.translate(x, y); if (rot) ctx.rotate(rot); if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+  if (alpha !== 1) ctx.globalAlpha *= alpha;
+  ctx.drawImage(img, -img.width * k / 2, -img.height * k / 2, img.width * k, img.height * k);
+  ctx.restore();
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function font(px, w = 800) { return `${w} ${Math.round(px * (L.fontS || 1))}px ${FONT}`; }
+function text(t, x, y, px, col = '#7a2349', align = 'center', w = 800, outline = null, ow = 6) {
+  ctx.font = font(px, w); ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (outline) { ctx.lineJoin = 'round'; ctx.lineWidth = ow; ctx.strokeStyle = outline; ctx.strokeText(t, x, y); }
+  ctx.fillStyle = col; ctx.fillText(t, x, y);
+}
+function fitText(t, maxW, px, w = 800) { ctx.font = font(px, w); let p = px; while (p > 18 && ctx.measureText(t).width > maxW) { p -= 2; ctx.font = font(p, w); } return p; }
+function coin(x, y, r) {
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = '#ffd54a'; ctx.fill(); ctx.lineWidth = Math.max(2, r * 0.18); ctx.strokeStyle = '#c98a00'; ctx.stroke();
+  ctx.font = font(r * 1.35, 900); ctx.fillStyle = '#a86a00'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('$', x, y + r * 0.06); ctx.restore();
+}
+function starPath(x, y, r, r2 = 0.45) { ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * r2 : r; ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad); } ctx.closePath(); }
+function button(r, label, opts = {}) {
+  const pressed = gesture && gesture.btn === r;
+  ctx.save();
+  ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = pressed ? 2 : 6;
+  rr(r.x, r.y + (pressed ? 4 : 0), r.w, r.h, Math.min(28, r.h / 2));
+  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
+  g.addColorStop(0, opts.c1 || '#fff4f8'); g.addColorStop(1, opts.c2 || '#ffd1e3');
+  ctx.fillStyle = g; ctx.fill(); ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 5; ctx.strokeStyle = opts.border || '#e7739f'; ctx.stroke();
+  ctx.restore();
+  if (label) { const px = fitText(label, r.w - 24, opts.px || 36); text(label, r.x + r.w / 2, r.y + r.h / 2 + (pressed ? 4 : 0) + (opts.dy || 0), px, opts.col || '#8b2c55'); }
+}
+const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+
+// tinted copy of an image (for BBQ glaze / melted cheese)
+const tintCv = document.createElement('canvas'), tintCtx = tintCv.getContext('2d');
+function drawTinted(img, x, y, size, rot, color, amt, alpha = 1) {
+  if (!img || !img.width) return;
+  const k = size / Math.max(img.width, img.height); const w = Math.ceil(img.width * k), h = Math.ceil(img.height * k);
+  if (tintCv.width < w || tintCv.height < h) { tintCv.width = Math.max(w, tintCv.width); tintCv.height = Math.max(h, tintCv.height); }
+  tintCtx.clearRect(0, 0, tintCv.width, tintCv.height);
+  tintCtx.globalCompositeOperation = 'source-over'; tintCtx.drawImage(img, 0, 0, w, h);
+  tintCtx.globalCompositeOperation = 'source-atop'; tintCtx.fillStyle = color; tintCtx.globalAlpha = amt; tintCtx.fillRect(0, 0, w, h); tintCtx.globalAlpha = 1;
+  ctx.save(); ctx.translate(x, y); if (rot) ctx.rotate(rot); ctx.globalAlpha *= alpha;
+  ctx.drawImage(tintCv, 0, 0, w, h, -w / 2, -h / 2, w, h); ctx.restore();
+}
+
+// ---------------------------------------------------------------- cooking model
+// side value: 0 raw ... ~1 perfectly cooked ... >1.4 burnt
+const PERFECT_LO = 0.88, PERFECT_HI = 1.5, BURNT = 1.8;
+function stageOf(v) { return v >= BURNT ? 'burnt' : v >= PERFECT_LO ? 'welldone' : v >= 0.5 ? 'cooking' : 'raw'; }
+function blendStages(v) {
+  // returns [baseStage, overStage, overAlpha]; lingers at well done from ~0.92 to 1.5
+  if (v < 0.22) return ['raw', null, 0];
+  if (v < 0.55) return ['raw', 'cooking', (v - 0.22) / 0.33];
+  if (v < 0.75) return ['cooking', null, 0];
+  if (v < 0.92) return ['cooking', 'welldone', (v - 0.75) / 0.17];
+  if (v < PERFECT_HI) return ['welldone', null, 0];
+  if (v < BURNT) return ['welldone', 'burnt', (v - PERFECT_HI) / (BURNT - PERFECT_HI)];
+  return ['burnt', null, 0];
+}
+function upSide(it) { const n = it.sides.length; return n === 1 ? 0 : n === 4 ? (it.down + 2) % 4 : 1 - it.down; }
+// hot dogs: the side on the grill is set by which way it's turned (each quarter turn = a new side)
+function quarterDown(it) { return ((Math.round(it.rot / (Math.PI / 2)) % 4) + 4) % 4; }
+function upVal(it) { return it.sides[upSide(it)]; }
+// you see the side facing up; the side on the grill shows through steam, sparkles and smoke
+function visVal(it) {
+  if (MEAT[it.kind].quarter) { const avg = it.sides.reduce((a, b) => a + b, 0) / it.sides.length; return Math.max(avg, maxSide(it) - 0.35); }
+  return it.sides[upSide(it)];
+}
+function minSide(it) { return Math.min(...it.sides); }
+function maxSide(it) { return Math.max(...it.sides); }
+function newMeat(kind) {
+  return { id: nextId++, kind, sides: new Array(MEAT[kind].sides).fill(0), down: 0, glaze: 0, glazeStars: 0, cheese: null, x: 0, y: 0, rot: rand(-0.4, 0.4), st: 'grill', anim: null, sliced: false, cuts: [], burnt: [], stuckWarn: 0 };
+}
+
+function drawMeat(it, x, y, size, rot = 0, alpha = 1) {
+  const m = MEAT[it.kind];
+  let sy = 1, lift = 0;
+  if (it.anim) { const t = clamp(it.anim.t / it.anim.dur); if (it.anim.type === 'flip') { sy = Math.max(0.08, Math.abs(Math.cos(t * Math.PI))); lift = -Math.sin(t * Math.PI) * size * 0.35; } else if (it.anim.type === 'roll') { sy = 1 - Math.sin(t * Math.PI) * 0.35; } }
+  const r = rot + (m.vert ? Math.PI / 2 : 0);
+  const [a, b, t] = blendStages(visVal(it));
+  if (it.kind === 'chicken' && (it.sliced || it.cuts.length)) { drawChickenSliced(it, x, y + lift, size, rot, alpha); return; }
+  const imA = IMG[m.img + '_' + a], imB = b ? IMG[m.img + '_' + b] : null;
+  ctx.save(); ctx.translate(x, y + lift); ctx.scale(1, sy);
+  // soft shadow
+  if (it.st !== 'held') { ctx.save(); ctx.globalAlpha = 0.18 * alpha; ctx.fillStyle = '#000'; ctx.beginPath(); if (m.vert) ctx.ellipse(4, 8, size * 0.5, size * 0.12, rot, 0, TAU); else ctx.ellipse(4, 8, size * 0.47, size * 0.44, rot, 0, TAU); ctx.fill(); ctx.restore(); }
+  if (it.glaze > 0.02) {
+    drawTinted(imA, 0, 0, size, r, '#5a1d08', it.glaze * 0.45, alpha);
+    if (imB) drawTinted(imB, 0, 0, size, r, '#5a1d08', it.glaze * 0.45, alpha * t);
+  } else {
+    drawImg(imA, 0, 0, size, r, alpha);
+    if (imB) drawImg(imB, 0, 0, size, r, alpha * t);
+  }
+  if (it.cheese) {
+    const c = it.cheese, melt = c.melt;
+    const cs = size * 1.0 * (1 + melt * 0.1);
+    drawTinted(IMG.top_cheese, c.dx * size, c.dy * size, cs, c.rot, '#ff9d00', melt * 0.25, alpha * (0.95 - melt * 0.08));
+  }
+  ctx.restore();
+}
+function drawChickenSliced(it, x, y, size, rot, alpha = 1) {
+  const img = IMG['chicken_' + blendStages(visVal(it))[0]]; if (!img || !img.width) return;
+  const k = size / Math.max(img.width, img.height), w = img.width * k, h = img.height * k;
+  const cuts = [-0.5, ...it.cuts.slice().sort((a, b) => a - b), 0.5];
+  const gap = it.sliced ? size * 0.035 : 0;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha *= alpha;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const x0 = cuts[i] * w, x1 = cuts[i + 1] * w, off = (i - (cuts.length - 2) / 2) * gap;
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 + off - 0.5, -h, x1 - x0 + 1, h * 2); ctx.clip();
+    ctx.drawImage(img, -w / 2 + off, -h / 2, w, h); ctx.restore();
+  }
+  if (!it.sliced) { ctx.strokeStyle = 'rgba(90,40,20,0.7)'; ctx.lineWidth = 3; it.cuts.forEach(c => { ctx.beginPath(); ctx.moveTo(c * w, -h * 0.42); ctx.lineTo(c * w, h * 0.42); ctx.stroke(); }); }
+  ctx.restore();
+}
+
+
+// ---------------------------------------------------------------- stations: world coordinates (prep screen sits at x + LW)
+function grillToL(x, y) { const g = L.grill; return { x: g.cx + x * g.R, y: g.cy + y * g.R }; }
+function lToGrill(p) { const g = L.grill; return { x: (p.x - g.cx) / g.R, y: (p.y - g.cy) / g.R }; }
+function plateCenter() { const p = L.plate, o = plate || { ox: 0, oy: 0 }; return { x: clamp(p.cx + o.ox * p.d, L.plateArea.x0, L.plateArea.x1), y: clamp(p.cy + o.oy * p.d, L.plateArea.y0, L.plateArea.y1) }; }
+function plateToL(x, y) { const c = plateCenter(), d = L.plate.d; return { x: c.x + x * d, y: c.y + y * d }; }
+function lToPlate(q) { const c = plateCenter(), d = L.plate.d; return { x: (q.x - c.x) / d, y: (q.y - c.y) / d }; }
+function inGrate(w) { const q = lToGrill(w); return hyp(q.x, q.y) < 0.95; }
+function inPlate(w) { if (!plate || !plate.placed) return false; const q = lToPlate(w); return hyp(q.x, q.y) < 0.5; }
+function onBoardArea(w) { const a = L.plateArea, r = L.plate.d * 0.5; return w.x > a.x0 - r && w.x < a.x1 + r && w.y > a.y0 - r && w.y < a.y1 + r; }
+function grillItemAt(w) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]; if (it.st !== 'grill') continue;
+    const c = grillToL(it.x, it.y), m = MEAT[it.kind], R = L.grill.R;
+    if (m.vert) {
+      const a = it.rot, dx = w.x - c.x, dy = w.y - c.y;
+      const along = dx * Math.cos(a) + dy * Math.sin(a), across = -dx * Math.sin(a) + dy * Math.cos(a);
+      if (Math.abs(along) < m.grill * R * 0.55 && Math.abs(across) < m.hitR * R * 0.9) return it;
+    } else if (hyp(w.x - c.x, w.y - c.y) < m.hitR * R * 1.08) return it;
+  }
+  return null;
+}
+function boardItem() { return items.find(i => i.st === 'board') || null; }
+function boardPos(it) { const a = L.boardArea, d = L.plate.d; return { x: clamp(L.plate.cx + it.bx * d, a.x0, a.x1), y: clamp(L.plate.cy + it.by * d, a.y0, a.y1) }; }
+function boardItemAt(w) { const it = boardItem(); if (!it) return null; const c = boardPos(it); return hyp(w.x - c.x, w.y - c.y) < L.cutSize * 0.5 ? it : null; }
+function onBoard(w) { const a = L.boardArea, m = L.cutSize * 0.45; return w.x > a.x0 - m && w.x < a.x1 + m && w.y > a.y0 - m && w.y < a.y1 + m; }
+function shelfItem(i) { return items.find(it => it.st === 'shelf' && it.slot === i) || null; }
+function cookedCellItem(k) { return shelfItem(COOKED.indexOf(k)); }
+function drawDonenessPips(it, x, y) {
+  const n = it.sides.length, pw = L.grill.R * 0.07, ph = pw * 0.6, gap = pw * 0.35, tw = n * pw + (n - 1) * gap;
+  for (let i = 0; i < n; i++) {
+    const v = it.sides[i], st = stageOf(v);
+    const col = st === 'burnt' ? '#3b2a26' : st === 'welldone' ? (v <= PERFECT_HI ? '#5cc46a' : '#e0912b') : st === 'cooking' ? '#f5c242' : '#f08aa2';
+    const px = x - tw / 2 + i * (pw + gap);
+    rr(px, y, pw, ph, ph / 2); ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = i === it.down ? 5 : 2; ctx.strokeStyle = i === it.down ? '#fff' : 'rgba(255,255,255,0.6)'; ctx.stroke();
+  }
+}
+
+// ---------------------------------------------------------------- plate & accuracy
+function newPlate() { return { layers: [], strokes: [], x: 0, alpha: 1, leaving: false, placed: false, ox: 0, oy: 0 }; }
+function plateBases() { return plate ? plate.layers.filter(l => !l.garnish && ING[l.k] && ING[l.k].type === 'base') : []; }
+function plateBase() { return plateBases()[0] || null; }
+function baseNear(q) { let best = null, bd = 1e9; for (const b of plateBases()) { const d = hyp(q.x - b.x, q.y - b.y); if (d < bd) { bd = d; best = b; } } return best; }
+function dishTitle(o) {
+  if (o.dish === 'burger') return o.n === 3 ? 'Triple burger' : o.n === 2 ? 'Double burger' : 'Burger';
+  if (o.dish === 'hotdog') return o.n > 1 ? 'Hot dogs \u00d7' + o.n : 'Hot dog';
+  return DISH_NAME[o.dish];
+}
+function grillHeatFor(l) { return 1 + Math.min(0.8, l * 0.04); }
+// ---- difficulty: keeps climbing every 2 orders, with no cap
+// ember colours climb through hotter flames as the levels go up: orange → red → pink → purple → blue → white-hot
+const EMBER_STOPS = [[255, 140, 40], [255, 70, 40], [255, 70, 150], [190, 80, 255], [80, 140, 255], [120, 230, 255], [255, 250, 230]];
+function emberCol(l = heatLv()) {
+  const t = Math.min(EMBER_STOPS.length - 1, l / 2), i = Math.floor(t), f = t - i, a = EMBER_STOPS[i], b = EMBER_STOPS[Math.min(EMBER_STOPS.length - 1, i + 1)];
+  return a.map((v, k) => Math.round(v + (b[k] - v) * f));
+}
+// glow layers recoloured to the current fire colour (cached per level)
+const fireCache = {};
+function fireTint(name) {
+  const img = IMG[name], l = heatLv(); if (!img || !img.width || l < 1) return img;
+  const key = name + ':' + l; if (fireCache[key]) return fireCache[key];
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d');
+  x.drawImage(img, 0, 0); x.globalCompositeOperation = 'source-atop'; const [r, g, b] = emberCol(l);
+  x.globalAlpha = Math.min(0.8, 0.2 + l * 0.08); x.fillStyle = `rgb(${r},${g},${b})`; x.fillRect(0, 0, c.width, c.height);
+  Object.keys(fireCache).forEach(k => { if (k.startsWith(name + ':')) delete fireCache[k]; }); fireCache[key] = c; return c;
+}
+function heatLv() { return order ? order.heat || 0 : 0; }   // the grill's heat step: rises every 2 orders, separate from the level
+function grillHeat() { return grillHeatFor(heatLv()); }                 // the grill gets hotter
+function priceOf(k) { const c = COST[k] || 0; return c + Math.floor(c * (order ? order.level : 0) * 0.0125); }   // ingredient prices creep up
+function tipRate(o) { return Math.max(0.15, 0.45 - o.level * 0.005); }                 // tips shrink
+function messyBelow(o) { return Math.min(0.6, 0.35 + o.level * 0.005); }              // sauces must be neater
+function picky(o) { return o.level >= 36; }                                           // slips cost a heart from level 37
+function topsNeed(o) { return o.qty || (o.dish === 'hotdog' ? o.n || 1 : 1); }
+// what the customer pays (before tip): a little over what the ingredients cost
+function menuPrice(o) {
+  const n = o.n || 1, cost = COST[DISH_MEAT[o.dish]] * n + (o.dish === 'burger' ? 2 : o.dish === 'hotdog' ? n : 2) + o.tops.reduce((a, t) => a + COST[t] * topsNeed(o), 0);
+  return Math.ceil(cost * 1.3) + 1 + Math.floor(o.level / 8);
+}
+function plateDish() { const b = plateBase(); return b ? ING[b.k].dish : null; }
+function circleOverlapFrac(d, r1, r2) { // fraction of circle r1 covered by circle r2, centers d apart
+  if (d >= r1 + r2) return 0;
+  if (d <= Math.abs(r2 - r1)) return r2 >= r1 ? 1 : (r2 * r2) / (r1 * r1);
+  const a = r1 * r1 * Math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1)) + r2 * r2 * Math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2)) - 0.5 * Math.sqrt((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+  return a / (Math.PI * r1 * r1);
+}
+// accuracy (0..1) of a piece of size `sz` (plate units) dropped at q relative to the dish base; -1 = missed the food
+function placeAccuracy(q, sz, b = baseNear(q)) {
+  if (!b) return -1;
+  const dish = ING[b.k].dish, dx = q.x - b.x, dy = q.y - b.y;
+  if (dish === 'burger') {
+    const rb = b.size / 2, rt = sz / 2, d = hyp(dx, dy);
+    const cov = circleOverlapFrac(d, rt, rb);
+    if (cov < 0.2) return -1;
+    return clamp(0.45 * cov + 0.55 * (1 - d / rb));
+  }
+  if (dish === 'hotdog') {
+    const half = b.size * 0.5;
+    if (Math.abs(dy) > 0.13 || Math.abs(dx) > half) return -1;
+    return clamp(0.65 * (1 - Math.abs(dy) / 0.11) + 0.35 * (1 - Math.abs(dx) / half));
+  }
+  if (dish === 'salad') {
+    const rg = b.size * 0.47, d = hyp(dx, dy);
+    if (d > rg) return -1;
+    return clamp(1 - Math.max(0, d / rg - 0.5) / 0.5);
+  }
+  return -1;
+}
+function accLabel(a) { return a >= 0.85 ? 'Perfect!' : a >= 0.6 ? 'Nice!' : 'Wobbly…'; }
+function accStars(a) { return 1 + Math.round(a * 4); }
+
+// ---------------------------------------------------------------- sauce shapes
+function densify(poly, step = 0.03) {
+  const out = [poly[0]];
+  for (let i = 1; i < poly.length; i++) {
+    const [ax, ay] = poly[i - 1], [bx, by] = poly[i]; const n = Math.max(1, Math.ceil(hyp(bx - ax, by - ay) / step));
+    for (let j = 1; j <= n; j++) out.push([lerp(ax, bx, j / n), lerp(ay, by, j / n)]);
+  }
+  return out;
+}
+function shapeUnit(shape) {
+  const N = 120, P = [];
+  const circ = (cx, cy, r, n = 60) => { const a = []; for (let i = 0; i <= n; i++) { const t = i / n * TAU; a.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return a; };
+  switch (shape) {
+    case 'heart': { const a = []; for (let i = 0; i <= N; i++) { const t = i / N * TAU; a.push([Math.pow(Math.sin(t), 3) * 0.95, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17 * 0.95 + 0.08]); } P.push(a); break; }
+    case 'star': { const a = []; for (let i = 0; i <= 10; i++) { const ang = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 1; a.push([Math.cos(ang) * r, Math.sin(ang) * r + 0.08]); } P.push(densify(a)); break; }
+    case 'circle': P.push(circ(0, 0, 0.9, N)); break;
+    case 'swirl': { const a = []; for (let i = 0; i <= N; i++) { const t = i / N, ang = t * 2.4 * TAU, r = 0.12 + 0.86 * t; a.push([Math.cos(ang) * r, Math.sin(ang) * r]); } P.push(a); break; }
+    case 'smiley': { P.push(circ(0, 0, 0.92)); P.push(circ(-0.34, -0.26, 0.1, 16)); P.push(circ(0.34, -0.26, 0.1, 16)); const a = []; for (let i = 0; i <= 30; i++) { const t = lerp(0.18, 0.82, i / 30) * Math.PI; a.push([Math.cos(t) * 0.52, Math.sin(t) * 0.52 + 0.02]); } P.push(a); break; }
+    case 'zigzag': { const a = []; for (let i = 0; i <= 8; i++) a.push([-1 + i / 4, i % 2 ? 0.55 : -0.55]); P.push(densify(a)); break; }
+    case 'wave': { const a = []; for (let i = 0; i <= N; i++) { const t = i / N; a.push([-1 + 2 * t, Math.sin(t * TAU * 2) * 0.6]); } P.push(a); break; }
+    case 'loops': { const a = []; for (let i = 0; i <= N; i++) { const t = i / N; a.push([-0.95 + 1.9 * t - 0.16 * Math.sin(t * TAU * 4), -0.6 * Math.cos(t * TAU * 4) + 0.1]); } P.push(a); break; }
+  }
+  return P;
+}
+// guide polylines in plate units for a sauce request on the current plate
+function guideFor(req) {
+  const bases = plateBases(); if (!bases.length) return null;
+  const dish = ING[bases[0].k].dish, out = [];
+  (dish === 'hotdog' ? bases : [bases[0]]).forEach(b => {
+    let sx, sy;
+    if (dish === 'hotdog') { const k = b.size / ING.bun_hotdog.size; sx = 0.33 * k; sy = 0.075 * k; } else if (dish === 'salad') { sx = sy = 0.25; } else { sx = sy = 0.21; }
+    shapeUnit(req.shape).forEach(poly => out.push(poly.map(([x, y]) => [b.x + x * sx, b.y + y * sy])));
+  });
+  return out;
+}
+function sauceAccuracy(req) {
+  const g = guideFor(req); if (!g) return 0;
+  const pts = []; plate.strokes.forEach(s => { if (s.sauce === req.sauce) s.pts.forEach(p => pts.push(p)); });
+  if (pts.length < 3) return 0;
+  const tol = 0.04, gpts = g.flat();
+  let cov = 0;
+  for (const [gx, gy] of gpts) { for (const [px, py] of pts) { if (Math.abs(px - gx) < tol && Math.abs(py - gy) < tol && hyp(px - gx, py - gy) < tol) { cov++; break; } } }
+  let prec = 0;
+  for (const [px, py] of pts) { for (const [gx, gy] of gpts) { if (Math.abs(px - gx) < tol * 1.4 && hyp(px - gx, py - gy) < tol * 1.4) { prec++; break; } } }
+  return clamp((cov / gpts.length) * 0.78 + (prec / pts.length) * 0.22);
+}
+function drawStroke(s, alpha = 1) {
+  const sc = SAUCES[s.sauce], d = L.plate.d; if (s.pts.length < 1) return;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const path = () => { ctx.beginPath(); s.pts.forEach(([x, y], i) => { const p = plateToL(x, y); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); if (s.pts.length === 1) { const p = plateToL(...s.pts[0]); ctx.lineTo(p.x + 0.1, p.y); } };
+  path(); ctx.lineWidth = d * 0.034 + 4; ctx.strokeStyle = sc.dark; ctx.stroke();
+  path(); ctx.lineWidth = d * 0.034; ctx.strokeStyle = sc.col; ctx.stroke();
+  ctx.translate(-d * 0.006, -d * 0.006); path(); ctx.lineWidth = d * 0.009; ctx.strokeStyle = sc.hi; ctx.globalAlpha *= 0.7; ctx.stroke();
+  if (s.sauce === 'relish') { ctx.fillStyle = '#c9e86a'; for (let i = 0; i < s.pts.length; i += 3) { const p = plateToL(...s.pts[i]); const o = s.spk ? s.spk[i % s.spk.length] : [0, 0]; ctx.fillRect(p.x + o[0] * d * 0.015, p.y + o[1] * d * 0.015, 4, 4); } }
+  ctx.restore();
+}
+
+
+// ---------------------------------------------------------------- orders
+const BURGER_TOPS = ['cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon'];
+const SHAPES_ROUND = ['heart', 'star', 'smiley', 'swirl', 'zigzag', 'circle'];
+const SHAPES_LONG = ['zigzag', 'wave', 'loops'];
+let lastDishes = [];
+function newOrder() {
+  orderNo++;
+  const hl = orderNo - 1, lv = Math.min(7, Math.floor(hl / 4));   // hl = difficulty level (no cap), lv = dish complexity
+  seasonIdx = Math.floor((orderNo - 1) / 4) % 4;
+  let dish = pick(lv < 1 ? ['burger', 'hotdog'] : ['burger', 'hotdog', 'salad', 'burger']);
+  if (lastDishes.length >= 2 && lastDishes.every(d => d === dish)) dish = pick(['burger', 'hotdog', 'salad'].filter(d => d !== dish));
+  lastDishes.push(dish); if (lastDishes.length > 2) lastDishes.shift();
+  const o = { dish, tops: [], sauces: [], start: time, stars: 0, spent: 0, level: hl, heat: Math.floor((orderNo - 1) / 2), garnish: lv >= 4 ? (lv >= 6 ? 3 : 2) : 0 };
+  o.n = dish === 'burger' ? (lv >= 6 && Math.random() < 0.3 ? 3 : lv >= 2 && Math.random() < (lv >= 4 ? 0.5 : 0.35) ? 2 : 1)
+    : dish === 'hotdog' ? (lv >= 2 && Math.random() < (lv >= 5 ? 0.6 : 0.4) ? 2 : 1) : 1;
+  const nSauce = Math.min(3, 1 + (lv >= 2 ? 1 : 0) + (lv >= 5 ? 1 : 0));
+  if (dish === 'burger') {
+    o.tops = shuffle(BURGER_TOPS.slice()).slice(0, Math.min(5, (lv === 0 ? 0 : 1) + Math.floor(lv / 1.5) + (Math.random() < 0.5 ? 1 : 0)));
+    o.sauces = shuffle(['ketchup', 'mustard', 'mayo', 'bbq', 'relish']).slice(0, nSauce).map(sc => ({ sauce: sc, shape: pick(lv < 2 ? ['heart', 'circle', 'zigzag'] : SHAPES_ROUND) }));
+  } else if (dish === 'hotdog') {
+    if (lv >= 1 && Math.random() < 0.4 + lv * 0.08) o.tops = ['pickle'];
+    if (lv >= 4 && Math.random() < 0.5) o.tops.push('bacon');
+    const shp = shuffle(SHAPES_LONG.slice());
+    o.sauces = shuffle(['ketchup', 'mustard', 'relish', 'mayo', 'bbq']).slice(0, nSauce).map((sc, i) => ({ sauce: sc, shape: shp[i % 3] }));
+  } else {
+    o.tops = lv >= 3 ? ['s_tomato', 's_onion'] : [pick(['s_tomato', 's_onion'])];
+    o.qty = lv >= 5 ? 3 : lv >= 3 ? 2 : 1;
+    o.sauces = shuffle(['mayo', 'bbq', 'ketchup', 'mustard']).slice(0, Math.max(1, nSauce - 1)).map(sc => ({ sauce: sc, shape: pick(['swirl', 'zigzag', 'heart', 'star', 'circle']) }));
+  }
+  o.mult = 1 + hl * 0.1;
+  o.target = Math.round((55 * 1.5 + (dish === 'salad' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
+  o.patience = Math.round(o.target * Math.max(1.3, 2.4 - hl * 0.018));   // after this the customer leaves
+  order = o; lostSet = new Set(); plate = newPlate(); shapeCache = null;
+  if (orderNo === 1) { say('Hi! I\u2019m ' + GIRL_NAME + '!', 2.6); toast('Drag food from the shelf onto the grill to start!', 4.5); }
+  else say(pick(['Order up!', 'New order!', 'Let\u2019s cook!', 'Ooh, ' + dishTitle(o).toLowerCase() + '!']), 2.2);
+  if (hl > 0) { popText('Level ' + (hl + 1) + '!  Stars \u00d7' + o.mult.toFixed(2).replace(/\.?0+$/, ''), LW / 2, L.stage.y + 120, '#fff6c8', 52); if (hl % 4 === 0) toast(pick(['Customers are getting pickier!', 'Prices went up a little…', 'Customers are less patient now!']), 2.4); else if (o.heat > 0 && hl % 2 === 0) toast('The grill is getting hotter!', 2.2); }
+}
+function orderStatus() {
+  const st = { base: false, meat: false, cap: false, tops: {}, sauces: [], garnish: 0 };
+  if (!order || !plate) return st;
+  const b = plateBase(), food = plate.layers.filter(l => !l.garnish), n = order.n || 1;
+  st.base = !!b && ING[b.k].dish === order.dish && plateBases().length >= (order.dish === 'hotdog' ? n : 1);
+  st.meat = food.filter(l => l.item && l.item.kind === DISH_MEAT[order.dish]).length >= n;
+  st.cap = food.some(l => l.k === 'bun_top');
+  const need = topsNeed(order);
+  order.tops.forEach(t => st.tops[t] = food.filter(l => l.k === t).length >= need);
+  st.garnish = plate.layers.filter(l => l.garnish).length;
+  if (!shapeCache || time - shapeCacheT > 0.25) { shapeCache = order.sauces.map(r => sauceAccuracy(r)); shapeCacheT = time; }
+  st.sauces = shapeCache;
+  return st;
+}
+// ---------------------------------------------------------------- feedback (x, y are world coords unless ui = true)
+function addStars(n, x, y) {
+  if (n <= 0) return;
+  score += n; starPulse = 1; if (order) order.stars += n;
+  particles.push({ type: 'text', x, y, vx: 0, vy: -70, life: 1.3, max: 1.3, text: '+' + n, col: '#ffcf33', size: 48 });
+  for (let i = 0; i < Math.min(10, 3 + n); i++) particles.push({ type: 'spark', x, y, vx: rand(-220, 220), vy: rand(-260, 60), life: rand(0.5, 0.9), max: 0.9, size: rand(10, 20), rot: rand(0, TAU), vr: rand(-6, 6), col: pick(['#ffd84d', '#ff8fbf', '#fff']) });
+  SFX.star();
+}
+function pay(k, wx, wy) {
+  const c = priceOf(k); if (!c) return;
+  money = Math.max(0, money - c); moneyPulse = 1; if (order) order.spent += c;
+  particles.push({ type: 'text', x: wx + 40, y: wy - 10, vx: 0, vy: -50, life: 1.1, max: 1.1, text: '-$' + c, col: '#ffd0dc', size: 34, outline: '#8b2c55' });
+}
+function popText(t, x, y, col = '#ffffff', size = 50) { particles.push({ type: 'text', x, y, vx: 0, vy: -55, life: 1.4, max: 1.4, text: t, col, size, outline: '#b13a6c' }); }
+function toast(t, dur = 2.6) { if (!t) return; toasts = toasts.filter(q => q.t !== t); toasts.push({ t, until: time + dur, born: time }); if (toasts.length > 2) toasts.shift(); }
+function setFace(f, dur = 2.4) { girl.face = f; girl.until = time + dur; girl.bounce = 1; }
+function say(t, dur = 2) { girl.bubble = t; girl.bubbleUntil = time + dur; }
+function goScreen(s, why) {
+  if (s === screen) return;
+  screen = s; saucePop = false; SFX.flip();
+  if (s === 1 && !seenPrepHint) { seenPrepHint = true; toast('Prep table: build the dish on the plate. Swipe right to go back to the grill.', 3.5); }
+  else if (why) toast(why, 2);
+}
+
+// ---------------------------------------------------------------- pointer
+// Each station has a wand lying on the stage. Grab it by the handle to move it; its working end (the "tip") does the job.
+// Flipper / Tongs: hold the head on food for a moment to pick it up; let go to drop it. A fast swipe up on the handle flips.
+const WAND_HEAD = { flipper: 0.15, tongs: 0.05, knife: 0.22, grillbrush: 0.1, saucebrush: 0.08 };
+const WAND_ANG = -0.33;                 // handle leans down and to the right
+const GRAB_TIME = 0.8;                  // seconds the head must rest on food to grab it
+let wandPos = [null, null], tongsClosed = false, wandPop = null;
+function wandLen() { return PORTRAIT ? 560 : 470; }
+function wandSpawn(s) {   // centre bottom of the station, clear of the screen edge and the tool buttons
+  const st = L.stage, len = wandLen() * 0.85 * 0.97, dx = -Math.sin(WAND_ANG), dy = Math.cos(WAND_ANG);
+  const cx = s * LW + (PORTRAIT ? LW / 2 : st.x + st.w * 0.45);
+  return { x: cx - dx * len * 0.5, y: st.y + st.h - dy * len - 26 };
+}
+function wandDefault(s) { return wandSpawn(s); }
+function wandAt(s) { if (!wandPos[s]) wandPos[s] = wandDefault(s); return wandPos[s]; }
+function wandGeom(s) {
+  const tip = wandAt(s), head = WAND_HEAD[toolBy[s]] || 0.1, h = wandLen();
+  const dir = { x: -Math.sin(WAND_ANG), y: Math.cos(WAND_ANG) }, len = h * (1 - head) * 0.97;
+  return { tip, head, h, dir, end: { x: tip.x + dir.x * len, y: tip.y + dir.y * len }, len };
+}
+// only the handle half can be grabbed
+function wandHit(w, s) {
+  if (toolBy[s] === 'sauce') return false;
+  const g = wandGeom(s), dx = w.x - g.tip.x, dy = w.y - g.tip.y;
+  const along = dx * g.dir.x + dy * g.dir.y, across = Math.abs(-dx * g.dir.y + dy * g.dir.x);
+  return along > g.len * 0.4 && along < g.len + 40 && across < 62;
+}
+function clampWand(s) {
+  const W = wandAt(s), st = L.stage, g = wandGeom(s);
+  W.x = clamp(W.x, s * LW + st.x + 50, s * LW + st.x + st.w - 50); W.y = clamp(W.y, st.y + 40, st.y + st.h - Math.max(70, g.len * g.dir.y * 0.38));
+}
+const toScr = w => ({ x: w.x - camX(), y: w.y });
+function toLogical(e) { return { x: (e.clientX - OX) / S, y: (e.clientY - OY) / S }; }
+const ptrs = new Map();
+let primaryId = null, twist = null;
+cv.addEventListener('pointerdown', e => {
+  try { cv.setPointerCapture && cv.setPointerCapture(e.pointerId); } catch (err) { }
+  const p = toLogical(e); ptrs.set(e.pointerId, p);
+  if (primaryId !== null && primaryId !== e.pointerId) { startTwist(); e.preventDefault(); return; }
+  primaryId = e.pointerId; onDown(e, p);
+});
+cv.addEventListener('pointermove', e => {
+  const p = toLogical(e);
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
+  if (twist) { updateTwist(); if (e.pointerId !== primaryId) return; }
+  if (primaryId === null || e.pointerId === primaryId) onMove(e, p);
+});
+const endPtr = e => {
+  ptrs.delete(e.pointerId);
+  if (twist && ptrs.size < 2) twist = null;
+  if (e.pointerId === primaryId) { primaryId = null; onUp(e, toLogical(e)); }
+};
+cv.addEventListener('pointerup', endPtr);
+cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('wheel', e => { e.preventDefault(); onWheel(e); }, { passive: false });
+window.addEventListener('keydown', e => { if (scene !== 'play' || summary) return; if (e.key === 'ArrowRight') goScreen(1); if (e.key === 'ArrowLeft') goScreen(0); });
+
+function heldOffset() { return pointer.type === 'mouse' ? 0 : -60; }
+const inCircle = (p, c) => hyp(p.x - c.x, p.y - c.y) < c.r;
+const settled = () => Math.abs(camT - screen) < 0.02 && pan === 0;
+
+function wandItemAt(w) { return screen === 0 ? (lidT < 0.4 && inGrate(w) ? grillItemAt(w) : null) : boardItemAt(w); }
+function grabWithTool(it, t) {
+  held = { src: it.st, item: it, origin: { st: it.st, x: it.x, y: it.y, bx: it.bx, by: it.by, slot: it.slot }, x: t.x, y: t.y, tool: true };
+  it.st = 'held'; SFX.pop();
+}
+// half-length of a food along its long axis, in world px
+function foodHalf(it) { const m = MEAT[it.kind], R = L.grill.R; return m.vert ? m.grill * R * 0.5 : m.hitR * R; }
+// the head has rested on food long enough: pick it up (or, with tongs near one end, hold that end)
+function wandGrab(g) {
+  const it = g.dwellItem, W = wandAt(screen), tool = curTool(); g.dwellItem = null; g.dwell = 0;
+  if (!it || held) return;
+  if (tool === 'tongs' && it.st === 'grill') {
+    const c = grillToL(it.x, it.y), ox = W.x - c.x, oy = W.y - c.y, r = hyp(ox, oy);
+    if (r > foodHalf(it) * 0.4) {     // grabbed by one end: drag it, pivoting around the other end
+      g.endDrag = { it, r, phi: Math.atan2(oy, ox) - it.rot }; tongsClosed = true; SFX.pop();
+      if (!tipsSeen.endDrag) { tipsSeen.endDrag = 1; toast('Holding one end: drag to swing it around. Grab the middle to lift it.', 2.8); }
+      return;
+    }
+  }
+  grabWithTool(it, toScr(W)); if (tool === 'tongs') tongsClosed = true;
+}
+function updateEndDrag(g, W) {
+  const d = g.endDrag, it = d.it; if (it.st !== 'grill') { g.endDrag = null; return; }
+  const c = grillToL(it.x, it.y), ax = W.x - c.x, ay = W.y - c.y, len = Math.max(1, hyp(ax, ay));
+  let nx = W.x - ax / len * d.r, ny = W.y - ay / len * d.r;           // follow the leader: the far end trails behind
+  const q = lToGrill({ x: nx, y: ny }), qd = hyp(q.x, q.y), k = qd > 0.82 ? 0.82 / qd : 1;
+  it.x = q.x * k; it.y = q.y * k;
+  const c2 = grillToL(it.x, it.y); it.rot = Math.atan2(W.y - c2.y, W.x - c2.x) - d.phi;
+}
+// knife: each up or down stroke across the chicken is a cut (saw back and forth)
+function knifeStroke(g, W) {
+  const p = g.tpath; p.push({ ...W }); if (p.length < 3) return;
+  const dy = W.y - p[p.length - 2].y; if (Math.abs(dy) < 0.5) return;
+  const dir = Math.sign(dy);
+  if (!g.sawDir) { g.sawDir = dir; return; }
+  if (dir !== g.sawDir) {               // direction changed: score the stroke so far
+    const ys = p.map(q => q.y); const turnY = g.sawDir > 0 ? Math.max(...ys) : Math.min(...ys);
+    if (Math.abs(W.y - turnY) > 18) { const seg = p.slice(0, p.length - 1); tryCut({ item: g.item, tpath: seg, quiet: true }); g.tpath = [p[p.length - 2], { ...W }]; g.sawDir = dir; }
+  }
+}
+
+// ---- rotating food: two-finger twist or the scroll wheel
+function rotTargetAt(w) {
+  if (held) return held.item ? { get: () => held.item.rot, set: v => { held.item.rot = v; } } : { get: () => held.rot, set: v => { held.rot = v; } };
+  if (screen === 0 && lidT < 0.4) { const it = grillItemAt(w); if (it) return { get: () => it.rot, set: v => { it.rot = v; } }; }
+  if (screen === 1 && plate && plate.placed) {
+    const d = L.plate.d;
+    for (let i = plate.layers.length - 1; i >= 0; i--) {
+      const l = plate.layers[i], c = plateToL(l.x, l.y);
+      if (hyp(w.x - c.x, w.y - c.y) < l.size * d * 0.45) return { get: () => l.rot, set: v => { l.rot = v; } };
+    }
+  }
+  return null;
+}
+function startTwist() {
+  if (scene !== 'play' || summary) return;
+  const [a, b] = [...ptrs.values()]; if (!a || !b) return;
+  const mid = toWorld({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const tgt = rotTargetAt(mid); if (!tgt) return;
+  twist = { a0: Math.atan2(b.y - a.y, b.x - a.x), base: tgt.get(), tgt };
+  if (gesture && gesture.kind === 'maybePan') gesture.kind = 'none';
+}
+function updateTwist() {
+  const [a, b] = [...ptrs.values()]; if (!a || !b || !twist) return;
+  twist.tgt.set(twist.base + Math.atan2(b.y - a.y, b.x - a.x) - twist.a0);
+}
+function onWheel(e) {
+  if (scene !== 'play' || summary) return;
+  const p = toLogical(e), t = (held && held.tool) ? { x: held.x, y: held.y } : p;
+  const tgt = rotTargetAt(toWorld(t)); if (!tgt) return;
+  tgt.set(tgt.get() + Math.sign(e.deltaY || e.deltaX) * 0.18);
+}
+
+function onDown(e, p) {
+  e.preventDefault();
+  Object.assign(pointer, p, { type: e.pointerType || 'mouse', down: true, seen: true });
+  initAudio();
+  if (scene === 'title') { titleDown(p); return; }
+  if (scene === 'over') { overDown(p); return; }
+  if (scene !== 'play') return;
+  if (summary) { if (time - summary.born > 0.8) closeSummary(); return; }
+  gesture = { start: { ...p }, last: { ...p }, t0: time, moved: 0, kind: null, path: [{ ...p }], hist: [{ t: time, y: p.y }] };
+  const tool = curTool();
+
+  if (saucePop && screen === 1) {
+    const c = L.saucePop.cells.find(c => inRect(p, c));
+    if (c) { sauceSel = c.k; toolBy[1] = 'sauce'; saucePop = false; SFX.wand(); toast(SAUCES[c.k].name + ' ready! Draw on the food.', 2); gesture.kind = 'none'; return; }
+    saucePop = false;
+  }
+  for (const b of [L.btnMusic, ...L.tabs]) if (inRect(p, b)) { gesture.kind = 'btn'; gesture.btn = b; return; }
+  const ar = L.arrows[screen]; if (inCircle(toWorld(p), ar)) { gesture.kind = 'btn'; gesture.btn = ar; return; }
+  if (screen === 0 && inCircle(p, L.lidBtn)) { gesture.kind = 'btn'; gesture.btn = L.lidBtn; return; }
+  const tc = L.toolCells[screen].find(c => inRect(p, c));
+  if (tc) { gesture.kind = 'btn'; gesture.btn = tc; return; }
+  const sc = L.shelfCells[screen].find(c => inRect(p, c));
+  if (sc && COOKED.includes(sc.k)) {
+    const it = cookedCellItem(sc.k);
+    if (!it) { toast(screen === 0 ? 'Scoop cooked food here from the grill.' : 'Cooked food from the grill waits here.', 2); gesture.kind = 'none'; return; }
+    held = { src: 'cooked', item: it, origin: { st: 'shelf', slot: it.slot }, x: p.x, y: p.y + heldOffset() };
+    it.st = 'held'; gesture.kind = 'drag'; SFX.pop(); return;
+  }
+  if (sc) {
+    if (lostSet.has(sc.k)) { toast('That topping fell off — it’s gone for this meal.', 2); SFX.click(); gesture.kind = 'none'; return; }
+    const cost = priceOf(sc.k);
+    if (cost > money) { toast('Not enough money for that! ($' + cost + ')', 2); SFX.sad(); gesture.kind = 'none'; return; }
+    const ing = ING[sc.k];
+    held = { src: 'shelf', k: sc.k, img: ing.imgs ? pick(ing.imgs) : ing.img, rot: ing.type === 'meat' || ing.type === 'base' || ing.type === 'plate' ? 0 : rand(-0.6, 0.6), x: p.x, y: p.y + heldOffset() };
+    if (sc.k === 'pickle' && plateDish() === 'hotdog') held.rot = 0.72;
+    if (ing.type === 'meat') held.item = Object.assign(newMeat(sc.k), { st: 'held' });
+    gesture.kind = 'drag'; SFX.pop(); return;
+  }
+  if (!settled()) { gesture.kind = 'maybePan'; return; }
+  const fw = toWorld(p);
+  if (tool === 'sauce') { if (inPlate(fw)) { startStroke(fw); return; } gesture.kind = 'maybePan'; return; }
+  if (wandHit(fw, screen)) {
+    const W = wandAt(screen);
+    gesture.kind = 'wand'; gesture.off = { x: W.x - fw.x, y: W.y - fw.y }; gesture.rest = { x: W.x, y: W.y };
+    gesture.dwellItem = (tool === 'flipper' || tool === 'tongs') ? wandItemAt(W) : null; gesture.dwell = gesture.dwellItem ? 0.15 : 0;   // already lined up
+    if (screen === 0 && lidT > 0.6 && inGrate(W)) toast('The lid is on! Tap Open to lift it.', 1.8);
+    if (tool === 'knife' && screen === 1) { gesture.item = boardItemAt(W) || boardItem(); gesture.tpath = [{ ...W }]; }
+    return;
+  }
+  gesture.kind = 'maybePan';
+  if (!tipsSeen.wandTouch && (screen === 0 ? inGrate(fw) : onBoard(fw))) { tipsSeen.wandTouch = 1; toast('Grab the wand by its handle to move it!', 2.4); }
+}
+
+function onMove(e, p) {
+  Object.assign(pointer, p, { type: e.pointerType || pointer.type, seen: true });
+  if (!gesture || !pointer.down) return;
+  const g = gesture, dx = p.x - g.last.x, dy = p.y - g.last.y, step = hyp(dx, dy);
+  g.moved += step; g.last = { ...p }; g.path.push({ ...p });
+  g.hist.push({ t: time, y: p.y }); while (g.hist.length > 2 && time - g.hist[0].t > 0.09) g.hist.shift();
+  // horizontal swipe from an empty spot changes station
+  if (g.kind === 'maybePan' && !twist) {
+    const sx = p.x - g.start.x, sy = p.y - g.start.y;
+    if (Math.abs(sx) > 26 && Math.abs(sx) > Math.abs(sy) * 1.3) { g.kind = 'pan'; }
+  }
+  if (g.kind === 'pan') { pan = p.x - g.start.x; return; }
+  if (g.kind === 'drag' && held) { held.x = p.x; held.y = p.y + heldOffset(); return; }
+  if (g.kind === 'stroke') { g.acted = true; addStrokePoint(toWorld(p)); return; }
+  if (g.kind !== 'wand' || g.flicked) return;
+  const tool = curTool(), fw = toWorld(p), W = wandAt(screen), prev = { x: W.x, y: W.y };
+  const h0 = g.hist[0], vy = (p.y - h0.y) / Math.max(0.016, time - h0.t);
+  // a fast swipe up on the handle flips what the head is resting on (or what it's carrying)
+  if ((tool === 'flipper' || tool === 'tongs') && screen === 0 && vy < -1200 && lidT < 0.4 && !held && !g.endDrag) {
+    const it = g.dwellItem && g.dwell >= 0.12 && g.dwellItem.st === 'grill' ? g.dwellItem : null;   // only once the head has been resting on it
+    if (it) { W.x = g.rest.x; W.y = g.rest.y; g.flicked = true; g.acted = true; flipItem(it); return; }
+  }
+  W.x = fw.x + g.off.x; W.y = fw.y + g.off.y;
+  if (vy > -500) g.rest = { x: W.x, y: W.y };
+  const tw = W, wstep = hyp(W.x - prev.x, W.y - prev.y);
+  if (held && held.tool) { const s = toScr(W); held.x = s.x; held.y = s.y; return; }
+  if (g.endDrag) { updateEndDrag(g, W); return; }
+  if (tool === 'knife' && screen === 1) { knifeStroke(g, W); return; }
+  if (tool === 'grillbrush' && screen === 0) {
+    if (!inGrate(tw) || lidT > 0.4) return;
+    g.acted = true;
+    if (grime > 0.01) {
+      const before = grime; grime = Math.max(0, grime - wstep * 0.0009);
+      g.cleaned = (g.cleaned || 0) + (before - grime);
+      if (g.cleaned > 0.08) { g.cleaned -= 0.08; addStars(1, tw.x, tw.y - 30); }
+      if (Math.random() < 0.3) particles.push({ type: 'spark', x: tw.x, y: tw.y, vx: rand(-90, 90), vy: rand(-120, 0), life: 0.5, max: 0.5, size: rand(8, 14), rot: 0, vr: 4, col: '#fff' });
+      if (time - (g.lastScrub || 0) > 0.1) { SFX.scrub(); g.lastScrub = time; }
+      if (grime <= 0.01 && before > 0.01) { toast('Sparkly clean grill!', 1.8); SFX.chime(); }
+    } else if (time - (g.lastScrub || 0) > 1.2) { toast('The grill is already clean!', 1.4); g.lastScrub = time; }
+    return;
+  }
+  if (tool === 'saucebrush' && screen === 0) {
+    const it = lidT < 0.4 ? grillItemAt(tw) : null; if (!it) return;
+    g.acted = true;
+    const v = Math.max(it.sides[it.down], upVal(it));
+    it.glaze = clamp(it.glaze + wstep * 0.0024);
+    if (Math.random() < 0.25) particles.push({ type: 'drip', x: tw.x, y: tw.y, vx: rand(-30, 30), vy: rand(20, 60), life: 0.5, max: 0.5, size: rand(5, 9), col: '#6b2a12' });
+    const lvl = Math.floor(it.glaze / 0.34);
+    if (lvl > it.glazeStars) { it.glazeStars = lvl; if (v >= 0.55) addStars(2, tw.x, tw.y - 30); else toast('Baste near the end of cooking for stars!', 2); }
+  }
+}
+// called every frame: resting the flipper or tongs head on food grabs it
+function updateWandDwell(dt) {
+  const g = gesture;
+  if (!g || g.kind !== 'wand' || g.flicked || held || g.endDrag || !pointer.down) return;
+  const tool = curTool(); if (tool !== 'flipper' && tool !== 'tongs') return;
+  const it = wandItemAt(wandAt(screen));
+  if (it !== g.dwellItem) { g.dwellItem = it; g.dwell = 0; if (it && tool === 'flipper') SFX.squish(); return; }
+  if (!it) return;
+  g.dwell += dt;
+  if (g.dwell >= GRAB_TIME) { g.acted = true; wandGrab(g); }
+}
+
+function onUp(e, p) {
+  pointer.down = false;
+  const g = gesture; gesture = null;
+  if (!g) return;
+  const dt = time - g.t0, tap = g.moved < 16 && dt < 0.4;
+  switch (g.kind) {
+    case 'btn': {
+      const b = g.btn, hit = b.r ? (b === L.lidBtn ? inCircle(p, b) : inCircle(toWorld(p), b)) : inRect(p, b);
+      if (hit) pressButton(b); break;
+    }
+    case 'drag': dropHeld(g, tap, dt); break;
+    case 'wand': {
+      const tool = curTool(), W = wandAt(screen);
+      if (held && held.tool) dropHeld(g, false, dt);              // letting go drops it
+      else if (g.endDrag) {
+        const it = g.endDrag.it, sp = toScr(W), bin = L.bins[screen];
+        if (inRect(sp, L.shelf) || inRect(sp, L.tabs[1])) sendToShelf(it, true);
+        else if (hyp(W.x - bin.x, W.y - bin.y) < bin.r * 1.25) { held = { src: 'grill', item: it, origin: { st: 'grill', x: it.x, y: it.y }, x: sp.x, y: sp.y, tool: true }; it.st = 'held'; dropHeld(g, false, dt); }
+        else SFX.squish();
+      }
+      else if (g.flicked) { /* already flipped */ }
+      else if (tool === 'knife' && screen === 1) { if (g.moved > 30) tryCut({ item: g.item, tpath: g.tpath }); else if (tap) toast('Saw the blade up and down across the chicken to slice it.', 2); }
+      else if (tap) {
+        if (tool === 'knife') { const it = lidT < 0.4 ? grillItemAt(W) : null; if (it) peek(it); else toast('Move the Knife onto grilled food, then tap the handle to peek inside.', 2.2); }
+        else if (tool === 'flipper' || tool === 'tongs') toast('Rest the ' + (tool === 'flipper' ? 'Flipper' : 'Tongs') + ' on food and hold to grab it. Swipe up fast on the handle to flip!', 2.6);
+      }
+      tongsClosed = false; clampWand(screen); break;
+    }
+    case 'stroke': endStroke(); break;
+    case 'pan': {
+      const v = (p.x - g.start.x) / Math.max(0.05, dt);
+      const cur = camX() / LW; pan = 0; camT = cur;
+      if ((p.x - g.start.x < -LW * 0.12 || v < -900) && screen === 0) goScreen(1);
+      else if ((p.x - g.start.x > LW * 0.12 || v > 900) && screen === 1) goScreen(0);
+      break;
+    }
+  }
+}
+
+function pressButton(b) {
+  SFX.click();
+  if (b === L.btnMusic) {
+    musicOn = !musicOn; store.set('music', musicOn ? 'on' : 'off');
+    if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); }
+  } else if (b.scr !== undefined) {
+    goScreen(b.scr);
+  } else if (b === L.lidBtn) {
+    lidOn = !lidOn; SFX.lid(); toast(lidOn ? 'Lid on: cooks much faster, warms the top side and melts cheese!' : 'Lid off!', 2);
+  } else if (b.k === 'serve') {
+    if (!plateBase()) { toast('Build the dish on the plate first!', 2); return; }
+    serve();
+  } else if (b.k === 'clear') {
+    if (!plate.layers.length && !plate.strokes.length) { toast('The plate is already empty.', 1.5); return; }
+    plate.layers.forEach(l => { const q = plateToL(l.x, l.y); particles.push({ type: 'fall', img: l.item ? IMG[MEAT[l.item.kind].img + '_' + stageOf(upVal(l.item))] : IMG[l.img], x: q.x, y: q.y, vx: rand(-80, 80), vy: -200, life: 1, max: 1, size: (l.size || 0.5) * L.plate.d * 0.8, rot: l.rot, vr: rand(-4, 4) }); });
+    plate = newPlate(); lostSet = new Set(); SFX.fall(); toast('Plate cleared.', 1.5);
+  } else if (b.k) { // tool
+    if (b.k === 'sauce') { saucePop = !saucePop; if (saucePop) toast(TOOL_TIP.sauce, 2.6); return; }
+    toolBy[screen] = b.k; store.set(screen ? 'toolP' : 'toolG', b.k); saucePop = false; SFX.wand();
+    wandPos[screen] = wandSpawn(screen); wandPop = { s: screen, t: time }; SFX.star();
+    { const g = wandGeom(screen), mx = g.tip.x + g.dir.x * g.len * 0.45, my = g.tip.y + g.dir.y * g.len * 0.45; for (let i = 0; i < 14; i++) { const a = rand(0, TAU), v = rand(200, 420); particles.push({ type: 'spark', x: mx, y: my, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 100, life: 0.6, max: 0.6, size: rand(10, 18), rot: rand(0, TAU), vr: rand(-6, 6), col: pick(['#ffd84d', '#ff8fbf', '#fff']) }); } }
+    toast(screen === 1 ? TOOL_TIP_PREP[b.k] : TOOL_TIP[b.k], 3);
+  }
+}
+
+function lostTopping(k, wx, wy, img, rot, size) {
+  lostSet.add(k);
+  particles.push({ type: 'fall', img: IMG[img], x: wx, y: wy, vx: rand(-60, 60), vy: -120, life: 1.2, max: 1.2, size, rot, vr: rand(-5, 5) });
+  SFX.fall(); popText('Missed!', wx, wy - 40, '#ffe0ec'); setFace('embarrassed', 2); say(pick(['Oops!', 'Eek!', 'Noo…']), 1.6);
+  toast(ING[k].name + ' is gone for this meal.', 2.2);
+}
+
+function sendToShelf(it, fromGrill) {
+  const free = [0, 1, 2].find(i => !shelfItem(i));
+  if (free === undefined) { toast('The shelf only holds 3 cooked foods. Use one first!', 2); return false; }
+  it.st = 'shelf'; it.slot = free; it.anim = null; SFX.squish();
+  if (fromGrill) { grime = clamp(grime + (maxSide(it) > BURNT ? 0.18 : 0.08)); toast(it.kind === 'chicken' ? 'On the shelf! On the Prep table, put the chicken on the board to slice it.' : 'On the shelf! Take it to the plate on the Prep table.', 2.6); }
+  if (grime > 0.45) toast('The grate is getting dirty. Scrub it with the Grill brush!', 3);
+  return true;
+}
+function sendToBoard(it, w) {
+  const b = boardItem(); if (b && b !== it) { toast('The cutting board already has chicken on it!', 1.8); return false; }
+  const a = L.boardArea, x = clamp(w.x, a.x0, a.x1), y = clamp(w.y, a.y0, a.y1);
+  it.st = 'board'; it.bx = (x - L.plate.cx) / L.plate.d; it.by = (y - L.plate.cy) / L.plate.d; it.anim = null; SFX.squish(); return true;
+}
+
+function dropHeld(g, tap, dt) {
+  const h = held; held = null; if (!h) return;
+  const sp = { x: h.x, y: h.y }, w = toWorld(sp);
+  const overShelf = inRect(sp, L.shelf) || inRect(sp, L.tools) || (!h.tool && (inRect(pointer, L.shelf) || inRect(pointer, L.tools)));
+  const overTab = L.tabs.find(t => inRect(sp, t) || (!h.tool && inRect(pointer, t)));
+  const bin = L.bins[screen], overBin = hyp(w.x - bin.x, w.y - bin.y) < bin.r * 1.25;
+  if (overBin) {
+    if (h.item && h.src !== 'shelf') {
+      const it = h.item; items = items.filter(i => i !== it);
+      particles.push({ type: 'fall', img: IMG[MEAT[it.kind].img + '_' + stageOf(upVal(it))], x: bin.x, y: bin.y - 40, vx: 0, vy: -160, life: 0.6, max: 0.6, size: MEAT[it.kind].grill * L.grill.R * 0.6, rot: it.rot, vr: 6 });
+      SFX.fall(); binPop = 1; popText(maxSide(it) >= BURNT ? 'Tossed!' : 'Binned', bin.x, bin.y - 90, '#ffe0ec', 40);
+      if (maxSide(it) >= BURNT) say(pick(['Bye-bye, charcoal!', 'Into the bin!', 'We don\u2019t talk about that one.']), 2);
+      return;
+    }
+    return; // nothing bought yet: just cancel
+  }
+  // ---- meat already in play
+  if (h.item && h.src !== 'shelf') {
+    const it = h.item, back = () => { it.st = h.origin.st; if (h.origin.st === 'shelf') it.slot = h.origin.slot; else { it.x = h.origin.x; it.y = h.origin.y; it.bx = h.origin.bx; it.by = h.origin.by; } };
+    if (tap && !h.tool) { back(); return; }
+    if (tap) { back(); if (h.origin.st === 'board') toast(it.kind === 'chicken' && !it.sliced ? 'Slice the chicken with the Knife first!' : 'Drag the slices onto the salad.', 2); return; }
+    if (overShelf || (overTab && overTab.scr === 1 && h.origin.st === 'grill')) {
+      if (h.origin.st === 'shelf') { back(); return; }
+      if (!sendToShelf(it, h.origin.st === 'grill')) back(); return;
+    }
+    if (screen === 1) {
+      if (inPlate(w)) { if (placeMeatOnPlate(it, w)) return; back(); return; }
+      if (onBoard(w)) {
+        if (it.kind !== 'chicken') { toast('Only the chicken needs the cutting board \u2014 put it straight on the plate!', 2.4); back(); return; }
+        if (!sendToBoard(it, w)) back(); else if (!it.sliced) toast('Pick the Knife and swipe down across the chicken to slice it.', 3); return;
+      }
+      back(); return;
+    }
+    if (h.origin.st === 'grill' && !overShelf && !inGrate(w)) { back(); toast('Move cooked food to the shelf first!', 2); return; }
+    if (inGrate(w) && lidT < 0.4) { const q = lToGrill(w); const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; SFX.squish(); return; }
+    back(); return;
+  }
+  const ing = ING[h.k];
+  // ---- raw meat from the shelf
+  if (ing.type === 'meat') {
+    if (screen === 0 && inGrate(w)) {
+      if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
+      const q = lToGrill(w), d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
+      const it = h.item; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; it.rot = h.item.rot; items.push(it);
+      pay(h.k, w.x, w.y);
+      SFX.squish(); noise(0.5, 4000, 0.2, 0.7);
+      if (!tipsSeen[it.kind]) { tipsSeen[it.kind] = 1; toast(it.kind === 'hotdog' ? 'Hot dogs cook on the side touching the grill. Grab an end with the Tongs and swing it a quarter turn for the next side. 4 sides = done!' : 'Watch the steam: it builds up as the bottom cooks. Big fluffy clouds = ready to flip!', 3.8); }
+      return;
+    }
+    if (!overShelf) toast('Raw food goes on the grill!', 1.6);
+    return;
+  }
+  if (overShelf || overTab) return; // cancelled
+  // ---- cheese onto a patty on the grill
+  if (h.k === 'cheese' && screen === 0) {
+    const it = inGrate(w) && lidT < 0.4 ? grillItemAt(w) : null;
+    if (it && it.kind === 'patty' && !it.cheese) {
+      const c = grillToL(it.x, it.y), sz = MEAT.patty.grill * L.grill.R;
+      const dx = (w.x - c.x) / sz, dy = (w.y - c.y) / sz, d = hyp(dx, dy);
+      const cov = circleOverlapFrac(d, 0.5, 0.5); if (cov < 0.2) { pay('cheese', w.x, w.y); lostTopping('cheese', w.x, w.y, h.img, h.rot, sz); return; }
+      const acc = clamp(0.45 * cov + 0.55 * (1 - d / 0.5));
+      it.cheese = { dx, dy, rot: h.rot, melt: 0, acc }; pay('cheese', w.x, w.y);
+      SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
+      if (!lidOn) toast('Put the lid on to melt the cheese!', 2.2);
+      return;
+    }
+    pay('cheese', w.x, w.y); lostTopping('cheese', w.x, w.y, h.img, h.rot, MEAT.patty.grill * L.grill.R); return;
+  }
+  if (screen !== 1) return;
+  // ---- the plate itself
+  if (ing.type === 'plate') {
+    if (plate.placed && plate.layers.length) { toast('There\u2019s already a plate with food on it!', 2); return; }
+    if (!onBoardArea(w)) { toast('Set the plate down on the cutting board!', 1.8); return; }
+    const a = L.plateArea, cx = clamp(w.x, a.x0, a.x1), cy = clamp(w.y, a.y0, a.y1);
+    plate.placed = true; plate.ox = (cx - L.plate.cx) / L.plate.d; plate.oy = (cy - L.plate.cy) / L.plate.d;
+    SFX.lid(); popText('Plate ready!', cx, cy - L.plate.d * 0.4, '#fff6c8', 44);
+    if (!order.plateHint) { order.plateHint = true; toast('Now build the ' + dishTitle(order).toLowerCase() + ' on the plate!', 2.4); }
+    return;
+  }
+  if (!plate.placed) { toast('Put a plate on the board first (it\u2019s on the shelf)!', 2.4); return; }
+  const pp = lToPlate(w);
+  // ---- bases (they sit on top of any garnish already on the plate)
+  if (ing.type === 'base') {
+    if (!inPlate(w)) { toast('Put it on the plate!', 1.5); return; }
+    const bases = plateBases(), dish = ing.dish, maxB = dish === 'hotdog' && order.dish === 'hotdog' ? order.n || 1 : 1;
+    if (bases.length && (ING[bases[0].k].dish !== dish || bases.length >= maxB)) { toast('There’s already food on this plate. Use Clear to start over.', 2.4); return; }
+    let size = ing.size, x, y;
+    if (dish === 'hotdog' && maxB > 1) {
+      size = ing.size * 0.8; x = clamp(pp.x, -0.06, 0.06);
+      y = bases.length ? -bases[0].y : (pp.y < 0 ? -0.17 : 0.17);
+    } else { const r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1; x = pp.x * k; y = pp.y * k; }
+    plate.layers.push({ k: h.k, img: h.img, x, y, rot: ing.vert ? Math.PI / 2 + h.rot : h.rot, size });
+    shapeCache = null; pay(h.k, w.x, w.y); SFX.pop();
+    if (dish !== order.dish) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2);
+    else if (dish === 'hotdog' && maxB > 1 && bases.length === 0) toast('This order needs 2 hot dogs: add the second bun too!', 2.4);
+    return;
+  }
+  // ---- toppings & top bun: anywhere off the food = lost
+  const sz = ing.size;
+  // dropped with its centre on the food = a topping (scored on accuracy); on the plate but off the food = a garnish
+  const onFood = hyp(pp.x, pp.y) < 0.7 && placeAccuracy(pp, 0.02) >= 0;
+  const acc = onFood ? Math.max(0.05, placeAccuracy(pp, sz)) : -1;
+  if (h.k === 'bun_top' && plateDish() !== 'burger') { toast('Top buns are for burgers!', 1.8); return; }
+  if (acc < 0) {
+    if (h.k === 'bun_top') { toast('Missed the burger! Try again.', 1.6); return; }
+    pay(h.k, w.x, w.y);
+    if (inPlate(w)) {
+      plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: Math.min(sz * 0.75, 0.24), garnish: true });
+      SFX.pop(); popText('Garnish!', w.x, w.y - 40, '#e9ffd9', 40); shapeCache = null;
+      if (!tipsSeen.garnish) { tipsSeen.garnish = 1; toast('Garnishes on the plate rim earn style points when you serve!', 3); }
+      return;
+    }
+    lostTopping(h.k, w.x, w.y, h.img, h.rot, sz * L.plate.d); return;
+  }
+  plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: sz, acc });
+  pay(h.k, w.x, w.y); SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
+  if (acc >= 0.85) setFace('happy', 1.2);
+}
+
+function placeMeatOnPlate(it, w) {
+  if (!plate.placed) { toast('Put a plate on the board first!', 2); return false; }
+  const pp = lToPlate(w), bases = plateBases();
+  const need = { patty: 'burger', hotdog: 'hotdog', chicken: 'salad' }[it.kind];
+  if (!bases.length) { toast('Put the ' + { burger: 'bottom bun', hotdog: 'hot dog bun', salad: 'salad greens' }[need] + ' on the plate first!', 2.4); return false; }
+  if (ING[bases[0].k].dish !== need) { toast('That doesn’t go on this plate!', 2); return false; }
+  const meats = plate.layers.filter(l => l.item);
+  let b;
+  if (need === 'hotdog') {
+    b = baseNear(pp);
+    if (meats.some(l => l.on === b)) { b = bases.find(x => !meats.some(l => l.on === x)); if (!b) { toast('Every bun already has a hot dog!', 2); return false; } }
+  } else {
+    b = bases[0];
+    if (meats.length >= (need === 'burger' ? 3 : 1)) { toast(need === 'burger' ? 'That’s a tall enough stack!' : 'There’s already one on the plate!', 2); return false; }
+  }
+  if (it.kind === 'chicken' && !it.sliced) { toast('Slice the chicken on the board first!', 2.4); return false; }
+  const sz = MEAT[it.kind].plate * (need === 'hotdog' ? b.size / ING.bun_hotdog.size : 1);
+  let acc = placeAccuracy(pp, it.kind === 'hotdog' ? 0.5 : sz, b);
+  if (acc < 0 && need === 'hotdog') acc = placeAccuracy({ x: b.x + (pp.x - b.x) * 0.5, y: b.y }, 0.5, b) * 0.6;   // nudged into the free bun
+  if (acc < 0) { toast('Missed! Drop it right on the ' + (need === 'salad' ? 'greens' : 'bun') + '.', 2); return false; }
+  items = items.filter(i => i !== it); it.st = 'plate';
+  const lx = need === 'hotdog' ? b.x + clamp(pp.x - b.x, -0.08, 0.08) : pp.x, ly = need === 'hotdog' ? b.y : pp.y - meats.length * 0.035;
+  plate.layers.push({ k: it.kind, item: it, x: lx, y: ly, rot: it.kind === 'hotdog' ? 0 : it.rot, size: sz, acc, on: b });
+  if (it.cheese) {
+    const c = it.cheese;
+    plate.layers.push({ k: 'cheese', img: 'top_cheese', x: lx + c.dx * sz, y: ly + c.dy * sz, rot: c.rot, size: sz * (1 + c.melt * 0.1), acc: c.acc, melt: c.melt });
+    it.cheese = null;
+  }
+  SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
+  return true;
+}
+
+function flipItem(it) {
+  if (MEAT[it.kind].quarter) { toast('Hot dogs don\u2019t flip! Grab an end with the Tongs and swing it a quarter turn.', 2.6); return; }
+  if (it.anim) return;
+  const c = grillToL(it.x, it.y), dog = it.kind === 'hotdog';
+  if (grime > 0.4 && Math.random() < grime * 0.8) {
+    it.anim = { type: 'roll', t: 0, dur: 0.25 }; popText('Stuck!', c.x, c.y - 60, '#ffe0ec');
+    toast('Food is sticking! Scrub the grill with the Grill brush.', 2.4); SFX.squish(); return;
+  }
+  const v = it.sides[it.down];
+  it.down = 1 - it.down; it.anim = dog ? { type: 'roll', t: 0, dur: 0.34 } : { type: 'flip', t: 0, dur: 0.38 }; SFX.flip();
+  if (v >= PERFECT_LO && v <= PERFECT_HI) { popText(dog ? 'Perfect roll!' : 'Perfect flip!', c.x, c.y - 70); addStars(3, c.x, c.y - 30); setFace('happy', 1.2); }
+  else if (v < 0.5) popText('Too soon!', c.x, c.y - 70, '#ffe0ec');
+}
+function peek(it) {
+  const mn = minSide(it), mx = maxSide(it), c = grillToL(it.x, it.y);
+  let t;
+  if (mx >= BURNT) t = 'Burnt!'; else if (mn < 0.5) t = it.kind === 'chicken' ? 'Raw inside!' : 'Still raw!'; else if (mn < PERFECT_LO) t = it.kind === 'chicken' ? 'Still pink!' : 'Almost…'; else t = 'Cooked through!';
+  popText(t, c.x, c.y - 70, mn >= PERFECT_LO && mx < BURNT ? '#d9ffd9' : '#ffe0ec', 50); SFX.chop();
+}
+function tryCut(g) {
+  const it = g.item; if (!it || it.st !== 'board') return;
+  if (it.kind !== 'chicken') { toast('Only the chicken needs slicing.', 1.6); return; }
+  if (it.sliced) { toast('Already sliced! Use the Tongs to put it on the salad.', 2.4); return; }
+  const bp = boardPos(it), sz = L.cutSize, wp = g.tpath.filter(q => Math.abs(q.x - bp.x) < sz * 0.5 && Math.abs(q.y - bp.y) < sz * 0.62);   // only the part over the chicken
+  if (wp.length < 3) { if (!g.quiet) toast('Saw up or down across the chicken to slice!', 1.8); return; }
+  const ys = wp.map(q => q.y), xs = wp.map(q => q.x);
+  const span = Math.max(...ys) - Math.min(...ys), mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const cx = (mx - bp.x) / sz;
+  if (span < sz * 0.38 || Math.abs(cx) > 0.42) { if (!g.quiet) toast('Saw up or down across the chicken to slice!', 1.8); return; }
+  if (it.cuts.some(c => Math.abs(c - cx) < 0.09)) { if (!g.quiet) toast('Slice somewhere new!', 1.4); return; }
+  it.cuts.push(cx); SFX.chop(); addStars(2, mx, bp.y - 50);
+  for (let i = 0; i < 6; i++) particles.push({ type: 'spark', x: mx, y: bp.y + rand(-40, 40), vx: rand(-120, 120), vy: rand(-160, -20), life: 0.4, max: 0.4, size: rand(6, 11), rot: 0, vr: 5, col: '#fff' });
+  if (it.cuts.length >= 4) { it.sliced = true; popText('Sliced!', bp.x, bp.y - 90); toast('Now use the Tongs to put the slices on the salad.', 3); }
+}
+
+function startStroke(w) {
+  gesture.kind = 'stroke';
+  const q = lToPlate(w);
+  const spk = []; for (let i = 0; i < 7; i++) spk.push([rand(-1, 1), rand(-1, 1)]);
+  plate.strokes.push({ sauce: sauceSel, pts: [[q.x, q.y]], after: plate.layers.length, spk });
+  squeeze(true);
+}
+function addStrokePoint(w) {
+  const s = plate.strokes[plate.strokes.length - 1]; if (!s) return;
+  const q = lToPlate(w);
+  if (hyp(q.x, q.y) > 0.5) return;
+  const [lx, ly] = s.pts[s.pts.length - 1], d = hyp(q.x - lx, q.y - ly);
+  if (d < 0.006) return;
+  const n = Math.ceil(d / 0.012);
+  for (let i = 1; i <= n; i++) s.pts.push([lerp(lx, q.x, i / n), lerp(ly, q.y, i / n)]);
+}
+function endStroke() {
+  squeeze(false); shapeCache = null;
+  if (!order) return;
+  const i = order.sauces.findIndex(r => r.sauce === sauceSel);
+  if (i >= 0 && plateBase()) {
+    const a = sauceAccuracy(order.sauces[i]);
+    const c = plateToL(plateBase().x, plateBase().y);
+    popText(Math.round(a * 100) + '% ' + SHAPE_NAME[order.sauces[i].shape], c.x, c.y - L.plate.d * 0.35, a >= 0.75 ? '#d9ffd9' : '#ffffff', 44);
+  }
+}
+function squeeze(on) { if (squeezeGain && actx) squeezeGain.gain.setTargetAtTime(on ? 0.25 : 0, actx.currentTime, 0.04); }
+
+// ---------------------------------------------------------------- serving
+function timerColor(sec, target) { const r = sec / target; return r < 0.6 ? '#4cbf62' : r < 1 ? '#e5b62a' : r < 1.4 ? '#f08a2c' : '#e04848'; }
+// style points for garnishes and decorative sauce on the plate rim
+function styleScore() {
+  const gs = plate.layers.filter(l => l.garnish);
+  let pts = 0;
+  gs.forEach((l, i) => {
+    const d = hyp(l.x, l.y), r = l.size / 2;
+    const fit = clamp(1 - Math.max(0, d + r * 0.6 - 0.5) / (r * 0.8));            // sits on the plate, not hanging off
+    const onFood = placeAccuracy({ x: l.x, y: l.y }, l.size * 0.6) >= 0 ? 0.6 : 0;  // covering the food is messy
+    let crowd = 0; gs.forEach((o, j) => { if (j !== i && hyp(o.x - l.x, o.y - l.y) < (o.size + l.size) * 0.35) crowd = 0.4; });
+    const p = 4 * fit * (1 - onFood) * (1 - crowd);
+    pts += i < 4 ? p : p * 0.4;
+  });
+  // decorative sauce (dots and swirls on the rim, away from the food)
+  let deco = 0;
+  plate.strokes.forEach(s => s.pts.forEach(([x, y]) => { const d = hyp(x, y); if (d > 0.36 && d < 0.49 && placeAccuracy({ x, y }, 0.02) < 0) deco++; }));
+  pts += Math.min(6, deco / 12);
+  return Math.min(24, Math.round(pts));
+}
+function serve() {
+  const o = order, res = { lines: [], stars: 0, face: 'happy' };
+  let fail = false, burnt = false, slip = false;
+  const add = (t, n, ok = true) => { res.lines.push({ t, n, ok }); res.stars += n; };
+  const b = plateBase(), food = plate.layers.filter(l => !l.garnish), n = o.n || 1, kind = DISH_MEAT[o.dish];
+  const meats = food.filter(l => l.item && l.item.kind === kind), xn = n > 1 ? ' \u00d7' + n : '';
+  if (!b || ING[b.k].dish !== o.dish) { fail = true; add('Wrong dish!', 0, false); }
+  else if (o.dish === 'hotdog' && plateBases().length < n) { fail = true; add('Needed ' + n + ' buns', 0, false); }
+  if (!meats.length) { fail = true; add('Missing the ' + MEAT[kind].name.toLowerCase(), 0, false); }
+  else {
+    if (meats.length < n) { fail = true; add('Only ' + meats.length + ' of ' + n + ' ' + (kind === 'patty' ? 'patties' : 'hot dogs'), 0, false); }
+    const mn = Math.min(...meats.map(l => minSide(l.item))), mx = Math.max(...meats.map(l => maxSide(l.item))), k = meats.length;
+    if (mx >= BURNT) { burnt = true; add('Burnt ' + MEAT[kind].name.toLowerCase() + '…', 0, false); }
+    else if (o.dish === 'salad' && mn < PERFECT_LO) { fail = true; add('Pink chicken! Not safe to eat', 0, false); }
+    else if (mn < 0.5) { fail = true; add('Raw inside!', 0, false); }
+    else if (mn < PERFECT_LO) { slip = true; add('A little undercooked', 5 * k, false); }
+    else if (mx > PERFECT_HI) add('Well done (a bit crispy)' + xn, 12 * k);
+    else add('Cooked perfectly!' + xn, 20 * k);
+  }
+  if (o.dish === 'burger') { if (food.some(l => l.k === 'bun_top')) add('Top bun', 2); else { slip = true; add('Forgot the top bun', 0, false); } }
+  const need = topsNeed(o);
+  o.tops.forEach(t => { const n = food.filter(l => l.k === t).length; const nm = ING[t].name + (need > 1 ? ' ×' + need : ''); if (n >= need) add(nm, 2 * need); else { slip = true; add('Missing ' + nm.toLowerCase(), 0, false); } });
+  o.sauces.forEach(r => {
+    const a = sauceAccuracy(r), n = Math.round(a * 15);
+    const lbl = SAUCES[r.sauce].name + ' ' + SHAPE_NAME[r.shape];
+    if (a < messyBelow(o)) { slip = true; add(a < 0.05 ? 'No ' + lbl : 'Messy ' + lbl, n, false); } else add(lbl + ' ' + Math.round(a * 100) + '%', n);
+  });
+  const gCount = plate.layers.filter(l => l.garnish).length;
+  if (o.garnish) { if (gCount >= o.garnish) add('Garnish ×' + o.garnish, 4); else { slip = true; add('Needed ' + o.garnish + ' garnishes', 0, false); } }
+  const core = res.stars, coreMax = 20 * n + (o.dish === 'burger' ? 2 : 0) + o.tops.length * 2 * need + o.sauces.length * 15 + (o.garnish ? 4 : 0);
+  const style = styleScore(); if (style > 0) add('Style points', style);
+  const secs = time - o.start;
+  if (!fail && !burnt) {
+    add('Served!', 10);
+    const r = secs / o.target, bonus = r < 0.6 ? 12 : r < 1 ? 6 : r < 1.4 ? 2 : 0;
+    if (bonus) add('Speedy (' + fmtTime(secs) + ')', bonus);
+  }
+  if (o.mult > 1 && res.stars > 0) { const extra = Math.round(res.stars * (o.mult - 1)); res.lines.push({ t: 'Level bonus ×' + o.mult.toFixed(2).replace(/\.?0+$/, ''), n: extra, ok: true }); res.stars += extra; }
+  if (slip && !fail && !burnt && picky(o)) { fail = true; res.lines.push({ t: 'Too sloppy for this customer!', n: 0, ok: false }); }
+  const failed = fail || burnt;
+  res.face = fail ? 'upset' : burnt ? 'mad' : slip ? 'embarrassed' : 'happy';
+  res.during = o.stars; res.spent = o.spent; res.failed = failed; res.secs = secs;
+  score += res.stars; starPulse = 1;
+  // the customer pays: full price when it's right, less if something slipped, nothing if it failed; a tip for quality and speed
+  const price = failed ? 0 : slip ? Math.round(menuPrice(o) * 0.7) : menuPrice(o);
+  const spd = secs / o.target, tip = failed || slip ? 0 : Math.round(menuPrice(o) * tipRate(o) * clamp(core / coreMax)) + (spd < 0.6 ? 2 : spd < 1 ? 1 : 0);
+  money += price + tip; if (price + tip) moneyPulse = 1; res.paid = price; res.tip = tip;
+  runOrders++; ordersServed++; store.set('served', ordersServed);
+  if (failed) { lives--; lifePulse = 1; lastFail = burnt ? 'burnt' : 'fail'; res.lines.push({ t: lives > 0 ? 'Lost a heart (' + lives + ' left)' : 'No hearts left!', n: 0, ok: false }); }
+  if (score > best) { best = score; store.set('best', best); }
+  setFace(res.face, 4);
+  say({ happy: pick(['Yummy!', 'Perfect!', 'Magical!', 'Grill-iant!']), embarrassed: pick(['Almost…', 'Hehe, oops.', 'Not bad!']), mad: pick(['Hmph! Burnt!', 'Grr!', 'Too much char!']), upset: pick(['Oh no…', 'Waaah…']) }[res.face], 3);
+  (res.face === 'happy' ? SFX.yay : res.face === 'embarrassed' ? SFX.chime : SFX.sad)();
+  summary = { res, born: time, orderNo };
+  plate.leaving = true;
+}
+function customerLeft() {
+  const o = order, res = { lines: [{ t: 'The customer got tired of waiting…', n: 0, ok: false }], stars: 0, face: 'upset', during: o.stars, spent: o.spent, failed: true, secs: time - o.start, paid: 0, tip: 0 };
+  lives--; lifePulse = 1; lastFail = 'slow'; runOrders++;
+  res.lines.push({ t: lives > 0 ? 'Lost a heart (' + lives + ' left)' : 'No hearts left!', n: 0, ok: false });
+  setFace('upset', 4); say(pick(['They left…', 'Too slow!', 'Waaah, come back!']), 3); SFX.sad();
+  if (held && !held.item) held = null;
+  summary = { res, born: time, orderNo }; plate.leaving = true;
+}
+function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+function closeSummary() {
+  summary = null;
+  if (lives <= 0) { gameOver('hearts'); return; }
+  newOrder(); goScreen(0);
+}
+// ---------------------------------------------------------------- run start / game over
+function newRun() {
+  money = START_MONEY; score = 0; lives = 3; runOrders = 0; orderNo = 0; lastDishes = []; lastFail = '';
+  items = []; grime = 0; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null;
+  scene = 'play'; newOrder();
+}
+let over = null;
+function gameOver(why) {
+  if (score > best) { best = score; store.set('best', best); }
+  const sc = score;
+  let face, line;
+  if (why === 'broke') { face = 'embarrassed'; line = pick(['We’re out of money… I guess we’re grill-ty of overspending!', 'Broke! That’s a rare situation… well done, actually.']); }
+  else if (sc < 120) { face = 'upset'; line = pick(['Well… nobody got food poisoning. Probably.', 'That was a mis-steak. Let’s ketchup next time!']); }
+  else if (sc < 350) { face = 'embarrassed'; line = pick(['Not bad! You’re a rare talent… medium-rare, anyway.', 'You’ve got sauce! Just a little more practice.']); }
+  else if (sc < 800) { face = 'happy'; line = pick(['You’re on fire! The good kind, this time!', 'Bun-believable work! I relish cooking with you!']); }
+  else { face = 'happy'; line = pick(['Grill-iant! You’re the toast of the patio!', 'Legendary! I’d say you’re well done, but you’re PERFECTLY done!']); }
+  if (why !== 'broke' && lastFail === 'burnt' && sc < 350) { face = 'mad'; line = 'Hmph! Next time: less char, more charm.'; }
+  over = { why, face, line, score: sc, orders: runOrders, born: time, newBest: sc >= best && sc > 0 };
+  setFace(face, 999); scene = 'over'; held = null; gesture = null;
+  (face === 'happy' ? SFX.yay : SFX.sad)();
+}
+function overButtons() {
+  const w = 360, h = 104, y = PORTRAIT ? LH - 260 : LH - 150;
+  return [{ k: 'again', x: LW / 2 - w - 16, y, w, h }, { k: 'title', x: LW / 2 + 16, y, w, h }];
+}
+function overDown(p) {
+  if (time - over.born < 0.8) return;
+  const b = overButtons().find(b => inRect(p, b)); if (!b) return;
+  SFX.click();
+  if (b.k === 'again') newRun(); else { scene = 'title'; girl.face = 'neutral'; girl.until = 0; }
+}
+// ---------------------------------------------------------------- title
+function titleButtons() {
+  const cx = LW / 2, by = PORTRAIT ? LH - 280 : 900;
+  const w = 220, gap = 24, x0 = cx - (w * 3 + gap * 2) / 2;
+  const w2 = 300, x1 = cx - (w2 * 2 + gap) / 2;
+  return ['on', 'off'].map((k, i) => ({ k, x: x1 + i * (w2 + gap), y: by, w: w2, h: 84 }));
+}
+function titleDown(p) {
+  const b = titleButtons().find(b => inRect(p, b));
+  if (b) { musicOn = b.k === 'on'; store.set('music', musicOn ? 'on' : 'off'); SFX.click(); if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); } return; }
+  SFX.wand(); if (musicOn && !musicPlaying) { musicMode = PLAYLIST[0]; playMusic(); }
+  newRun();
+}
+// ---------------------------------------------------------------- update
+function heatFlicker(t, seed = 0) { return 0.62 + 0.18 * Math.sin(t * 5.3 + seed) + 0.12 * Math.sin(t * 11.7 + seed * 2.1) + 0.08 * Math.sin(t * 23.1 + seed * 3.7); }
+function update(dt) {
+  time += dt;
+  starPulse = Math.max(0, starPulse - dt * 2); moneyPulse = Math.max(0, moneyPulse - dt * 2);
+  girl.bounce = Math.max(0, girl.bounce - dt * 2.5);
+  if (time > girl.until && girl.face !== 'neutral') girl.face = 'neutral';
+  lidT = clamp(lidT + (lidOn ? dt : -dt) * 4);
+  updateMusic();
+  updateWandDwell(dt);
+  // camera glides to the current screen
+  if (!(gesture && gesture.kind === 'pan')) { camT += (screen - camT) * Math.min(1, dt * 9); if (Math.abs(screen - camT) < 0.001) camT = screen; }
+  let sizzle = 0;
+  for (const it of items) {
+    if (it.anim) { it.anim.t += dt; if (it.anim.t >= it.anim.dur) it.anim = null; }
+    if (it.st !== 'grill') continue;
+    const m = MEAT[it.kind], d = hyp(it.x, it.y);
+    if (m.quarter) {
+      const nd = quarterDown(it);
+      if (nd !== it.down) {
+        const v0 = it.sides[it.down], c0 = grillToL(it.x, it.y);
+        if (v0 >= PERFECT_LO && v0 <= PERFECT_HI && !(it.turned || (it.turned = []))[it.down]) { it.turned[it.down] = true; popText('Nice turn!', c0.x, c0.y - 70); addStars(2, c0.x, c0.y - 30); setFace('happy', 1); }
+        it.down = nd; SFX.squish();
+      }
+    }
+    const heat = (0.55 + 0.65 * (1 - clamp(d) ** 2)) * (lidOn ? 2 : 1) * grillHeat();
+    const before = it.sides[it.down];
+    it.sides[it.down] += m.rate * heat * dt * (it.glaze > 0.2 ? 1.08 : 1) * (before > 1 ? 0.6 : 1); // lingers at well done
+    // the lid traps heat, so the top side cooks a little too
+    for (let s = 0; s < it.sides.length; s++) if (s !== it.down) { const u = it.sides[s]; it.sides[s] += m.rate * (lidOn ? 0.3 : 0.04) * heat * dt * (u > 1 ? 0.6 : 1); }
+    sizzle += 0.6 + heat * 0.4;
+    if (it.cheese) it.cheese.melt = clamp(it.cheese.melt + dt * (lidOn ? 0.35 : 0.06));
+    const v = it.sides[it.down], c = grillToL(it.x, it.y);
+    if (before < BURNT && v >= BURNT && !it.burnt[it.down]) {
+      it.burnt[it.down] = true; setFace('mad', 2.5); say(pick(['It’s burning!', 'Hmph!', 'Grr, burnt!']), 2); SFX.sad();
+      if (lidT < 0.5) popText('Burnt!', c.x, c.y - 60, '#ffd0d0');
+      if (screen === 1) toast('Something is burning on the grill!', 2.2);
+    }
+    // steam tells you how the side on the grill is doing (it seeps out through the lid too):
+    // faint wisps → steady puffs → big fluffy clouds when it's ready → grey smoke when overdone → dark smoke when burnt
+    {
+      const R = MEAT[it.kind].hitR * L.grill.R, lid = lidT > 0.5, sx = c.x, sy = lid ? c.y - L.grill.R * 0.12 : c.y;
+      let rate = 0, size = 0, col = '#ffffff', life = 1.2, vy = -55;
+      if (v >= BURNT) { rate = 9; size = 48; col = '#3a3232'; life = 1.8; vy = -70; }
+      else if (v > PERFECT_HI) { rate = 7; size = 42; col = '#8f8686'; life = 1.6; vy = -65; }
+      else if (v >= PERFECT_LO) { rate = 7; size = 50; life = 1.6; vy = -50; }
+      else if (v >= 0.55) { rate = 4.5; size = 30; }
+      else if (v > 0.15) { rate = 2; size = 18; life = 0.9; }
+      if (lid) rate *= 0.7;
+      if (rate && Math.random() < dt * rate) particles.push({ type: 'smoke', x: sx + rand(-R * 0.6, R * 0.6), y: sy + rand(-R * 0.3, R * 0.3), vx: rand(-12, 12), vy: vy * rand(0.8, 1.2), life, max: life, size: size * rand(0.8, 1.2), col });
+    }
+  }
+  // embers rising off the coals
+  if (lidT < 0.5 && Math.random() < dt * (9 + Math.min(10, heatLv()))) {
+    const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 0.62, c = grillToL(Math.cos(a) * r, Math.sin(a) * r);
+    particles.push({ type: 'ember', x: c.x, y: c.y, vx: rand(-25, 25), vy: rand(-140, -60) * (1 + Math.min(0.6, heatLv() * 0.04)), life: rand(0.8, 1.6), max: 1.6, size: rand(3.5, 6.5) * (1 + Math.min(0.5, heatLv() * 0.04)), seed: rand(0, 10), rgb: emberCol() });
+  }
+  if (sizzleGain && actx) sizzleGain.gain.setTargetAtTime(Math.min(0.22, sizzle * 0.05) * (lidOn ? 0.5 : 1) * (screen === 0 ? 1 : 0.45), actx.currentTime, 0.2);
+  // seasonal ambience (screen space)
+  const season = SEASONS[seasonIdx];
+  if (scene !== 'loading' && particles.filter(q => q.season).length < 26 && Math.random() < dt * 3) {
+    const base = { season: true, ui: true, x: rand(-50, LW + 50), y: -40, life: 14, max: 14, rot: rand(0, TAU), vr: rand(-1.5, 1.5) };
+    if (season === 'winter') particles.push({ ...base, type: 'snow', vx: rand(-20, 20), vy: rand(50, 110), size: rand(5, 11) });
+    if (season === 'spring') particles.push({ ...base, type: 'petal', vx: rand(20, 60), vy: rand(45, 90), size: rand(10, 16), col: pick(['#ffc3d8', '#ffd9e6', '#ffb0cb']) });
+    if (season === 'fall') particles.push({ ...base, type: 'leaf', vx: rand(10, 60), vy: rand(50, 100), size: rand(14, 22), col: pick(['#e2702a', '#c9461f', '#e9a23b']) });
+    if (season === 'summer') particles.push({ ...base, type: 'glow', y: rand(0, LH), vx: rand(-20, 20), vy: rand(-20, 20), life: 5, max: 5, size: rand(4, 8), col: '#fff6b0' });
+  }
+  for (const q of particles) {
+    q.life -= dt; q.x += (q.vx || 0) * dt; q.y += (q.vy || 0) * dt; if (q.vr) q.rot += q.vr * dt;
+    if (q.type === 'spark' || q.type === 'fall' || q.type === 'drip') q.vy += 600 * dt;
+    if (q.type === 'ember') q.x += Math.sin(time * 6 + q.seed) * 30 * dt;
+    if (q.type === 'petal' || q.type === 'leaf' || q.type === 'snow') q.x += Math.sin(time * 1.5 + q.rot) * 20 * dt;
+    if (q.y > LH + 60) q.life = 0;
+  }
+  particles = particles.filter(q => q.life > 0);
+  toasts = toasts.filter(t => t.until > time);
+  if (scene === 'play' && order && !summary && !held && Math.floor(time * 2) !== Math.floor((time - dt) * 2)) {
+    const k = DISH_MEAT[order.dish], baseK = { burger: 'bun_bottom', hotdog: 'bun_hotdog', salad: 'greens' }[order.dish];
+    const haveMeat = items.length > 0 || plate.layers.some(l => l.item);
+    const need = (haveMeat ? 0 : priceOf(k)) + (plateBase() ? 0 : priceOf(baseK));
+    if (money < need && !haveMeat) gameOver('broke');
+  }
+  lifePulse = Math.max(0, lifePulse - dt * 1.5); binPop = Math.max(0, binPop - dt * 3);
+  if (plate && plate.leaving) { plate.x += dt * 2.2; plate.alpha = Math.max(0, 1 - plate.x); }
+  if (summary && time - summary.born > 5.5) closeSummary();
+  if (scene === 'play' && order && !summary) {
+    const left = order.patience - (time - order.start);
+    if (left < order.patience * 0.25 && !order.warned) { order.warned = true; say(pick(['Hurry, they\u2019re waiting!', 'Quick quick!', 'They look hungry\u2026']), 2.4); SFX.chime(); }
+    if (left <= 0) customerLeft();
+  }
+}
+
+// ---------------------------------------------------------------- draw
+function drawBackground() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const img = IMG['bg_' + SEASONS[seasonIdx]];
+  if (!img || !img.width) { ctx.fillStyle = '#fbe3ec'; ctx.fillRect(0, 0, W, H); return; }
+  const k = Math.max(W / img.width, H / img.height) * (PORTRAIT ? 1.3 : 1.15);
+  const iw = img.width * k, ih = img.height * k;
+  const gx = OX + L.grill.cx * S, gy = OY + L.grill.cy * S;
+  let x = gx - iw * 0.49, y = gy - ih * 0.5;
+  x -= camX() * S * 0.18; // gentle parallax between stations
+  x = Math.min(0, Math.max(W - iw, x)); y = Math.min(0, Math.max(H - ih, y));
+  ctx.drawImage(img, x, y, iw, ih);
+  ctx.fillStyle = 'rgba(255,240,246,0.10)'; ctx.fillRect(0, 0, W, H);
+}
+
+function drawGrill() {
+  const g = L.grill;
+  const f1 = heatFlicker(time, 0), f2 = heatFlicker(time * 1.13, 4.2);
+  // warm light spilling onto the patio
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  let gr = ctx.createRadialGradient(g.cx, g.cy, g.R * 0.3, g.cx, g.cy, g.R * 1.7);
+  gr.addColorStop(0, `rgba(255,120,40,${0.22 * f1 * (1 - lidT * 0.7)})`); gr.addColorStop(1, 'rgba(255,120,40,0)');
+  ctx.fillStyle = gr; ctx.fillRect(g.cx - g.R * 1.8, g.cy - g.R * 1.8, g.R * 3.6, g.R * 3.6); ctx.restore();
+  ctx.save(); ctx.fillStyle = 'rgba(60,20,30,0.25)'; ctx.beginPath(); ctx.ellipse(g.cx + 12, g.cy + 26, g.w * 0.45, g.h * 0.47, 0, 0, TAU); ctx.fill(); ctx.restore();
+  drawImg(IMG.grill, g.cx, g.cy, g.w);
+  // the coals glow and flicker
+  const heat = 1 - lidT;
+  if (heat > 0.01) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = (0.55 + 0.45 * f2) * heat; drawImg(fireTint('grill_bloom'), g.cx, g.cy, g.w);
+    ctx.globalAlpha = (0.35 + 0.55 * f1) * heat; drawImg(fireTint('grill_glow'), g.cx, g.cy, g.w);
+    // the fire's colour climbs with the level (orange → red → pink → purple → blue → white-hot)
+    const [er, eg, eb] = emberCol(), lvT = Math.min(1, heatLv() / 4);
+    const hot = ctx.createRadialGradient(g.cx, g.cy, 0, g.cx, g.cy, g.R * 0.85);
+    hot.addColorStop(0, `rgba(${er},${eg},${eb},${(0.16 + 0.22 * lvT) * f1 * heat})`); hot.addColorStop(1, `rgba(${er},${eg},${eb},0)`);
+    ctx.globalAlpha = 1; ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.85, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  if (grime > 0.01) {
+    ctx.save(); ctx.beginPath(); ctx.arc(g.cx, g.cy, g.R * 0.98, 0, TAU); ctx.clip();
+    for (const b of grimeBlobs) { const c = grillToL(b.x, b.y), r = b.r * g.R; const gg = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r); gg.addColorStop(0, `rgba(25,15,10,${0.75 * grime})`); gg.addColorStop(1, 'rgba(25,15,10,0)'); ctx.fillStyle = gg; ctx.fillRect(c.x - r, c.y - r, r * 2, r * 2); }
+    ctx.restore();
+  }
+  const fu = flipperUnder();
+  for (const it of items) if (it.st === 'grill' && it !== fu) { const c = grillToL(it.x, it.y); drawMeat(it, c.x, c.y, MEAT[it.kind].grill * g.R, it.rot); }
+  if (lidT > 0.001) drawImg(IMG.grill_lid, g.cx, g.cy - (1 - lidT) * g.R * 0.7, g.w * 0.86, 0, lidT);
+}
+function flipperUnder() {
+  const g = gesture;
+  return scene === 'play' && screen === 0 && curTool() === 'flipper' && g && g.kind === 'wand' && !held && g.dwellItem ? g.dwellItem : null;
+}
+// on the Prep screen: ⚠️⚠️⚠️ on the grill side when something on the grill needs you
+function grillAttention() {
+  let lvl = 0;
+  for (const it of items) if (it.st === 'grill') { const v = it.sides[it.down]; if (v > PERFECT_HI) return 2; if (v >= PERFECT_LO) lvl = 1; }
+  return lvl;
+}
+function drawGrillWarning() {
+  if (scene !== 'play' || camT < 0.5) return;
+  const a = grillAttention(); if (!a) return;
+  const st = L.stage, x = st.x + 58, cy = Math.max(st.y + st.h * 0.42, L.arrows[1].y + 310), gap = 118, pulse = 0.5 + 0.5 * Math.sin(time * (a === 2 ? 12 : 6));
+  ctx.save(); ctx.globalAlpha = (0.55 + 0.45 * pulse) * Math.min(1, (camT - 0.5) * 4);
+  for (let i = -1; i <= 1; i++) {
+    const y = cy + i * gap, r = 46 * (1 + 0.08 * pulse);
+    ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.95, y + r * 0.72); ctx.lineTo(x - r * 0.95, y + r * 0.72); ctx.closePath();
+    ctx.lineJoin = 'round'; ctx.lineWidth = 14; ctx.strokeStyle = a === 2 ? '#c0213a' : '#7a4300'; ctx.stroke();
+    ctx.fillStyle = a === 2 ? '#ff6b6b' : '#ffcf33'; ctx.fill();
+    text('!', x, y + r * 0.12, 54, a === 2 ? '#fff' : '#5a3000', 'center', 900);
+  }
+  ctx.restore();
+}
+function drawBin(b) {
+  const hover = held && held.item && held.src !== 'shelf' && (() => { const p = toWorld({ x: held.x, y: held.y }); return hyp(p.x - b.x, p.y - b.y) < b.r * 1.25; })();
+  const open = hover ? 1 : binPop, r = b.r, wob = Math.sin(time * 30) * 3 * binPop;
+  ctx.save(); ctx.translate(b.x + wob, b.y);
+  ctx.shadowColor = 'rgba(60,20,30,0.35)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 8;
+  // body
+  ctx.beginPath(); ctx.moveTo(-r * 0.7, -r * 0.45); ctx.lineTo(r * 0.7, -r * 0.45); ctx.lineTo(r * 0.56, r * 0.85); ctx.lineTo(-r * 0.56, r * 0.85); ctx.closePath();
+  const g = ctx.createLinearGradient(0, -r, 0, r); g.addColorStop(0, hover ? '#ff9cc4' : '#ffc1d8'); g.addColorStop(1, hover ? '#e9578f' : '#f08ab2');
+  ctx.fillStyle = g; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 5; ctx.strokeStyle = '#c2417a'; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 4; [-0.28, 0, 0.28].forEach(k => { ctx.beginPath(); ctx.moveTo(r * k, -r * 0.25); ctx.lineTo(r * k * 0.85, r * 0.68); ctx.stroke(); });
+  // lid (lifts when food hovers over it)
+  ctx.save(); ctx.translate(-r * 0.72, -r * 0.5); ctx.rotate(-0.7 * open);
+  rr(0, -r * 0.18, r * 1.44, r * 0.2, r * 0.08); ctx.fillStyle = '#ffd1e3'; ctx.fill(); ctx.lineWidth = 5; ctx.strokeStyle = '#c2417a'; ctx.stroke();
+  rr(r * 0.55, -r * 0.34, r * 0.34, r * 0.18, r * 0.08); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  starPath(0, r * 0.25, r * 0.18); ctx.fillStyle = '#fff6c8'; ctx.fill();
+  ctx.restore();
+  text('Bin', b.x, b.y + r * 1.15, 28, '#fff', 'center', 900, '#c2417a', 7);
+}
+function drawLidBtn() {
+  const lb = L.lidBtn, pressed = gesture && gesture.btn === lb;
+  ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.3)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = pressed ? 2 : 6;
+  ctx.beginPath(); ctx.arc(lb.x, lb.y + (pressed ? 3 : 0), lb.r, 0, TAU); ctx.fillStyle = lidOn ? '#ffe7a3' : '#fff4f8'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke(); ctx.restore();
+  drawImg(IMG.grill_lid, lb.x, lb.y - 10, lb.r * 1.15);
+  text(lidOn ? 'Open' : 'Lid', lb.x, lb.y + lb.r * 0.62, 30, '#8b2c55', 'center', 900, '#fff', 6);
+}
+function drawArrow(a, label) {
+  const pressed = gesture && gesture.btn === a, nudge = a.scr === 1 && items.some(i => i.st === 'grill' && minSide(i) >= PERFECT_LO) ? Math.sin(time * 6) * 8 : 0;
+  ctx.save(); ctx.translate(a.x + nudge * a.dir, a.y + (pressed ? 3 : 0));
+  ctx.shadowColor = 'rgba(122,35,73,0.3)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 5;
+  ctx.beginPath(); ctx.arc(0, 0, a.r, 0, TAU); ctx.fillStyle = 'rgba(255,244,248,0.95)'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  ctx.strokeStyle = '#c2417a'; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(-8 * a.dir, -18); ctx.lineTo(10 * a.dir, 0); ctx.lineTo(-8 * a.dir, 18); ctx.stroke();
+  ctx.restore();
+  text(label, a.x, a.y + a.r + 26, 28, '#fff', 'center', 900, '#c2417a', 8);
+}
+
+function drawPrep() {
+  const b = L.board;
+  ctx.save(); ctx.shadowColor = 'rgba(60,20,30,0.35)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 12;
+  drawImg(IMG.board, b.cx, b.cy, b.h, b.rot); ctx.restore();
+  drawPlate();
+  const it = boardItem();
+  if (it) { const c = boardPos(it); drawMeat(it, c.x, c.y, L.cutSize, 0); }
+}
+
+function drawPlate() {
+  const P = L.plate; if (!plate) return;
+  if (!plate.placed) {
+    const c = plateCenter(), pulse = 0.55 + Math.sin(time * 4) * 0.2;
+    ctx.save(); ctx.globalAlpha = pulse; ctx.setLineDash([16, 14]); ctx.lineWidth = 6; ctx.strokeStyle = '#fff';
+    ctx.beginPath(); ctx.arc(c.x, c.y, P.d * 0.48, 0, TAU); ctx.stroke(); ctx.restore();
+    rr(c.x - 150, c.y - 34, 300, 68, 30); ctx.fillStyle = 'rgba(255,246,236,0.85)'; ctx.fill();
+    text('Place a plate', c.x, c.y + 1, 34, '#8a4a28', 'center', 800);
+    return;
+  }
+  const PC = plateCenter();
+  ctx.save(); ctx.globalAlpha = plate.alpha; ctx.translate(plate.x * 400, 0);
+  ctx.save(); ctx.fillStyle = 'rgba(60,20,30,0.25)'; ctx.beginPath(); ctx.ellipse(PC.x + 8, PC.y + 16, P.d * 0.5, P.d * 0.48, 0, 0, TAU); ctx.fill(); ctx.restore();
+  drawImg(IMG.plate, PC.x, PC.y, P.d);
+  const drawStrokesAfter = n => plate.strokes.forEach(s => { if (s.after === n) drawStroke(s); });
+  drawStrokesAfter(0);
+  plate.layers.forEach((l, i) => {
+    const c = plateToL(l.x, l.y);
+    if (l.item) drawMeat(l.item, c.x, c.y, l.size * P.d, l.rot);
+    else if (l.k === 'cheese' && l.melt) drawTinted(IMG.top_cheese, c.x, c.y, l.size * P.d, l.rot, '#ff9d00', l.melt * 0.25);
+    else drawImg(IMG[l.img], c.x, c.y, l.size * P.d, l.rot);
+    drawStrokesAfter(i + 1);
+  });
+  if (scene === 'play' && curTool() === 'sauce' && screen === 1 && order && plateBase() && !plate.leaving) {
+    const req = order.sauces.find(r => r.sauce === sauceSel);
+    if (req) {
+      const g = guideFor(req), cov = shapeCache ? shapeCache[order.sauces.indexOf(req)] : 0;
+      ctx.save(); ctx.globalAlpha = 0.85 - cov * 0.4;
+      g.forEach(poly => { for (let i = 0; i < poly.length; i += 2) { const p = plateToL(...poly[i]); ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = SAUCES[req.sauce].dark; ctx.stroke(); } });
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawGirl() {
+  const G = L.girl, img = IMG['girl_' + girl.face]; if (!img || !img.width) return;
+  const h = G.h, k = h / img.height, w = img.width * k;
+  const bob = Math.sin(time * 2.2) * 5 - girl.bounce * 26;
+  const top = G.bottom - h + bob;
+  ctx.drawImage(img, G.cx - w / 2, top, w, h);
+  if (girl.bubble && time < girl.bubbleUntil) {
+    const px = 34; ctx.font = font(px, 900); const tw = ctx.measureText(girl.bubble).width + 44;
+    const x = clamp(G.cx - w * 0.35 - tw, 10, LW - tw - 10), y = top + h * 0.12;
+    ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 10;
+    rr(x, y - 34, tw, 68, 34); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 4; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + tw - 30, y + 26); ctx.lineTo(x + tw + 8, y + 44); ctx.lineTo(x + tw - 58, y + 32); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore();
+    text(girl.bubble, x + tw / 2, y, px, '#8b2c55', 'center', 900);
+  }
+}
+
+function drawIcon(k, x, y, size) {
+  if (MEAT[k]) { drawImg(IMG[MEAT[k].img + '_welldone'], x, y, size, MEAT[k].vert ? Math.PI / 2 : 0); return; }
+  const ing = ING[k]; drawImg(IMG[ing.img], x, y, size, ing.vert ? Math.PI / 2 : 0);
+}
+function drawShapeMini(shape, x, y, r, col) {
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = col;
+  const long = shape === 'zigzag' || shape === 'wave' || shape === 'loops', sx = r, sy = long ? r * 0.55 : r;
+  shapeUnit(shape).forEach(poly => { ctx.beginPath(); poly.forEach(([px, py], i) => i ? ctx.lineTo(x + px * sx, y + py * sy) : ctx.moveTo(x + px * sx, y + py * sy)); ctx.stroke(); });
+  ctx.restore();
+}
+function check(x, y, ok, size = 30) {
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, size / 2, 0, TAU); ctx.fillStyle = ok ? '#5cc46a' : '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = ok ? '#3a9a48' : '#e7a6bf'; ctx.stroke();
+  if (ok) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - size * 0.22, y); ctx.lineTo(x - size * 0.05, y + size * 0.18); ctx.lineTo(x + size * 0.25, y - size * 0.18); ctx.stroke(); }
+  ctx.restore();
+}
+function drawTicket() {
+  const T = L.ticket; if (!order) return;
+  ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.28)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+  rr(T.x, T.y, T.w, T.h, 26); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.restore();
+  ctx.save(); rr(T.x, T.y, T.w, T.h, 26); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  const hh = PORTRAIT ? 58 : 68;
+  ctx.clip(); ctx.fillStyle = '#ffd1e3'; ctx.fillRect(T.x, T.y, T.w, hh); ctx.restore();
+  const st = orderStatus();
+  const title = '#' + orderNo + ' ' + dishTitle(order) + '  \u00b7  Lv ' + (order.level + 1);
+  const secs = summary ? summary.res.secs : time - order.start, tcol = timerColor(secs, order.target), tlabel = fmtTime(secs);
+  const tw2 = 132, tx = T.x + T.w - tw2 - 10, ty2 = T.y + 8;
+  const scl = score.toLocaleString(); ctx.font = font(32, 900); const sw = PORTRAIT ? ctx.measureText(scl).width + 40 : 0;
+  if (PORTRAIT) { text(scl, tx - 14, T.y + hh / 2 + 2, 32, '#c2417a', 'right', 900); starPath(tx - sw - 2, T.y + hh / 2, 17); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#d08f00'; ctx.stroke(); }
+  text(title, T.x + 24, T.y + hh / 2 + 2, fitText(title, T.w - tw2 - sw - 70, PORTRAIT ? 36 : 34, 900), '#8b2c55', 'left', 900);
+  rr(tx, ty2, tw2, hh - 16, (hh - 16) / 2); ctx.fillStyle = tcol; ctx.fill();
+  ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.beginPath(); const cx2 = tx + 28, cy2 = ty2 + (hh - 16) / 2; ctx.arc(cx2, cy2, 13, 0, TAU); ctx.moveTo(cx2, cy2); ctx.lineTo(cx2, cy2 - 8); ctx.moveTo(cx2, cy2); ctx.lineTo(cx2 + 6, cy2 + 3); ctx.stroke(); ctx.restore();
+  text(tlabel, tx + tw2 / 2 + 16, ty2 + (hh - 16) / 2 + 2, 32, '#fff', 'center', 900);
+  // customer patience: a thin bar under the ticket header that drains, flashing near the end
+  if (order.patience) {
+    const left = clamp(1 - secs / order.patience), flash = left < 0.25 && Math.floor(time * 4) % 2 === 0;
+    ctx.save(); rr(T.x + 14, T.y + hh - 7, T.w - 28, 8, 4); ctx.fillStyle = 'rgba(194,65,122,0.18)'; ctx.fill();
+    if (left > 0) { rr(T.x + 14, T.y + hh - 7, (T.w - 28) * left, 8, 4); ctx.fillStyle = flash ? '#ffffff' : timerColor((1 - left) * 1.6, 1); ctx.fill(); }
+    ctx.restore();
+  }
+  const rows = [];
+  const n = order.n || 1;
+  const parts = order.dish === 'burger' ? ['bun_bottom', ...Array(n).fill('patty'), 'bun_top'] : order.dish === 'hotdog' ? (n > 1 ? ['bun_hotdog', 'hotdog', 'bun_hotdog', 'hotdog'] : ['bun_hotdog', 'hotdog']) : ['greens', 'chicken'];
+  const blabel = order.dish === 'salad' ? 'Greens + sliced chicken' : order.dish === 'burger' ? (n > 1 ? 'Bun + ' + n + ' patties + bun' : 'Bun + patty + bun') : n > 1 ? n + ' buns + ' + n + ' hot dogs' : 'Bun + hot dog';
+  rows.push({ icons: parts, label: blabel, ok: st.base && st.meat && (order.dish !== 'burger' || st.cap) });
+  order.tops.forEach(t => rows.push({ icons: [t], label: ING[t].name + (topsNeed(order) > 1 ? ' \u00d7' + topsNeed(order) : ''), ok: st.tops[t] }));
+  if (order.garnish) rows.push({ icons: ['lettuce'], label: 'Garnish the plate \u00d7' + order.garnish, ok: st.garnish >= order.garnish });
+  order.sauces.forEach((r, i) => rows.push({ sauce: r, label: SAUCES[r.sauce].name + ' ' + SHAPE_NAME[r.shape], ok: st.sauces[i] >= 0.6 }));
+  const cols = T.cols === 2 && rows.length > 6 ? 3 : T.cols, perCol = Math.ceil(rows.length / cols), colW = (T.w - 20) / cols;
+  const top = T.y + hh + 6, rh = Math.min(PORTRAIT ? 52 : 70, (T.h - hh - 12) / perCol), isz = rh * 0.84;
+  rows.forEach((r, i) => {
+    const col = Math.floor(i / perCol), row = i % perCol;
+    const y = top + row * rh + rh / 2, x0 = T.x + 10 + col * colW; let x = x0 + 12;
+    if (r.icons) { const m = r.icons.length > 1 ? 0.72 : 1; r.icons.forEach(k => { drawIcon(k, x + isz * m / 2, y, isz * m); x += isz * m * 0.62; }); x += isz * (r.icons.length > 1 ? 0.45 : 0.45); }
+    else { drawImg(IMG['sauce_' + r.sauce.sauce], x + isz * 0.3, y, isz); x += isz * 0.65; drawShapeMini(r.sauce.shape, x + isz * 0.4, y, isz * 0.36, SAUCES[r.sauce.sauce].col === '#fff6dc' ? '#cdb27a' : SAUCES[r.sauce.sauce].col); x += isz * 0.95; }
+    const avail = x0 + colW - 52 - x;
+    text(r.label, x, y, fitText(r.label, avail, PORTRAIT ? 32 : 34, 800), '#6d2443', 'left', 800);
+    check(x0 + colW - 26, y, r.ok, Math.min(32, rh * 0.6));
+  });
+}
+
+function drawShelf() {
+  const sh = L.shelf;
+  ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
+  rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.fillStyle = 'rgba(255,246,250,0.95)'; ctx.fill(); ctx.restore();
+  rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops, ...(order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
+  L.shelfCells[screen].forEach(c => {
+    if (COOKED.includes(c.k)) {
+      const it = cookedCellItem(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, r = Math.min(c.w, c.h) * 0.42;
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fillStyle = it ? 'rgba(255,214,102,0.5)' : 'rgba(255,209,227,0.45)'; ctx.fill();
+      if (!it) { ctx.setLineDash([10, 9]); ctx.lineWidth = 4; ctx.strokeStyle = '#e7739f'; ctx.stroke(); }
+      ctx.restore();
+      if (it) drawMeat(it, cx, cy, r * (it.kind === 'hotdog' ? 2.1 : 1.8), it.kind === 'hotdog' ? -0.6 : 0);
+      else text('Cooked', cx, cy, fitText('Cooked', c.w - 16, 26, 800), '#c2417a', 'center', 800);
+      return;
+    }
+    const lost = lostSet.has(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, sz = Math.min(c.w, c.h) * (screen === 0 ? 0.78 : 0.82);
+    if (needed.has(c.k) && !lost) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, sz * 0.58, 0, TAU); ctx.fillStyle = 'rgba(255,214,102,0.45)'; ctx.fill(); ctx.restore(); }
+    ctx.save(); if (lost) ctx.globalAlpha = 0.25;
+    drawImg(IMG[ING[c.k].img], cx, cy, sz * (ING[c.k].type === 'meat' ? 0.92 : 0.85), ING[c.k].vert ? Math.PI / 2 : 0);
+    ctx.restore();
+    if (c.k === 's_tomato' || c.k === 's_onion') drawImg(IMG.salad_greens, c.x + 26, c.y + 26, 38);
+    const cost = priceOf(c.k);
+    if (cost) { const tx = c.x + c.w - 14, ty = c.y + 24, poor = cost > money; ctx.font = font(26, 900); const tw = ctx.measureText(cost + '').width + 40; rr(tx - tw, ty - 18, tw, 36, 18); ctx.fillStyle = poor ? '#e04848' : '#fff4c7'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = poor ? '#a82020' : '#d6a21e'; ctx.stroke(); text(cost + '', tx - tw + 14, ty + 1, 26, poor ? '#fff' : '#7a4300', 'left', 900); coin(tx - 15, ty, 12); }
+    else if (c.k === 'plate') text('Free', c.x + c.w - 14, c.y + 24, 24, '#3a9a48', 'right', 900, '#fff', 5);
+    if (screen === 0) text(ING[c.k].name, cx, c.y + c.h - 24, 30, '#8b2c55', 'center', 800, '#fff', 6);
+    if (lost) { ctx.save(); ctx.strokeStyle = '#d0446f'; ctx.lineWidth = 7; ctx.lineCap = 'round'; const r = sz * 0.3; ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r); ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r); ctx.stroke(); ctx.restore(); }
+  });
+}
+
+function wandHead(k, x, y, size) {
+  const img = k === 'sauce' ? IMG['sauce_' + sauceSel] : IMG['wand_' + k];
+  if (!img || !img.width) return;
+  if (k === 'sauce') { drawImg(img, x, y, size); return; }
+  const frac = k === 'tongs' ? 0.42 : k === 'knife' ? 0.5 : 0.36;
+  const sw = img.width, shh = img.height * frac, s = size / Math.max(sw, shh);
+  ctx.drawImage(img, 0, 0, sw, shh, x - sw * s / 2, y - shh * s / 2, sw * s, shh * s);
+}
+function drawTools() {
+  const tool = curTool();
+  L.toolCells[screen].forEach(c => {
+    const r = { x: c.x + 6, y: c.y + 4, w: c.w - 12, h: c.h - 8 };
+    if (c.k === 'serve') { const ready = plate && plate.layers.length > 0; button(r, 'Serve!', ready ? { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 44 } : { px: 44 }); return; }
+    if (c.k === 'clear') { button(r, 'Clear', { px: 36 }); return; }
+    const sel = c.k === tool || (c.k === 'sauce' && saucePop);
+    button(r, null, sel ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a' } : {});
+    wandHead(c.k, r.x + r.w / 2, r.y + r.h / 2 - 2, Math.min(r.h * 0.8, r.w * 0.8));
+  });
+  if (saucePop && screen === 1) {
+    const P = L.saucePop;
+    ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.3)'; ctx.shadowBlur = 18; rr(P.x, P.y, P.w, P.h, 28); ctx.fillStyle = '#fff7fb'; ctx.fill(); ctx.restore();
+    rr(P.x, P.y, P.w, P.h, 28); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+    P.cells.forEach(c => {
+      if (c.k === sauceSel && tool === 'sauce') { rr(c.x + 8, c.y + 8, c.w - 16, c.h - 16, 20); ctx.fillStyle = '#ffd1e3'; ctx.fill(); }
+      drawImg(IMG['sauce_' + c.k], c.x + c.w / 2, c.y + c.h / 2 - 10, c.h * 0.7);
+      if (order && order.sauces.some(r => r.sauce === c.k)) { starPath(c.x + c.w - 26, c.y + 28, 16); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#c98a00'; ctx.stroke(); }
+      text(SAUCES[c.k].name.replace(' sauce', ''), c.x + c.w / 2, c.y + c.h - 22, 24, '#8b2c55');
+    });
+  }
+}
+
+function heartPath(x, y, r) { ctx.beginPath(); ctx.moveTo(x, y + r * 0.9); ctx.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.7, y - r * 1.3, x, y - r * 0.45); ctx.bezierCurveTo(x + r * 0.7, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9); ctx.closePath(); }
+function drawHUD() {
+  button(L.btnMusic, musicOn ? '♪ On' : '♪ Off', { px: 32 });
+  // hearts (orders you can still fail)
+  const lv = L.lives;
+  ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 5;
+  rr(lv.x, lv.y, lv.w, lv.h, lv.h / 2); ctx.fillStyle = 'rgba(255,244,248,0.95)'; ctx.fill(); ctx.restore();
+  rr(lv.x, lv.y, lv.w, lv.h, lv.h / 2); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    const x = lv.x + lv.w / 2 + (i - 1) * 62, y = lv.y + lv.h / 2 + 2, on = i < lives;
+    const k = on && i === lives - 1 ? 1 + lifePulse * 0.0 : 1, sh = !on && i === lives && lifePulse > 0 ? Math.sin(time * 40) * 6 * lifePulse : 0;
+    heartPath(x + sh, y, 22 * k); ctx.fillStyle = on ? '#ff5f93' : 'rgba(200,170,180,0.45)'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = on ? '#c2417a' : 'rgba(160,120,140,0.6)'; ctx.stroke();
+  }
+  L.tabs.forEach(t => button(t, SCREEN_NAME[t.scr], screen === t.scr ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 36 } : { px: 36 }));
+  const dy = L.tabs[0].y + L.tabs[0].h + 8, dx = (L.tabs[0].x + L.tabs[1].x + L.tabs[1].w) / 2;
+  for (let i = 0; i < 2; i++) { ctx.beginPath(); ctx.arc(dx - 12 + i * 24, dy, 6, 0, TAU); ctx.fillStyle = Math.round(camT) === i ? '#c2417a' : 'rgba(255,255,255,0.8)'; ctx.fill(); }
+  // money (buys ingredients) and score (stars)
+  const sc = L.score, s = 1 + moneyPulse * 0.15;
+  ctx.save(); ctx.translate(sc.x, sc.y); ctx.scale(s, s);
+  const label = '$' + money.toLocaleString();
+  ctx.font = font(46, 900); const tw = ctx.measureText(label).width, w = Math.max(150, tw + 104);
+  ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 6;
+  rr(-w, -35, w, 70, 35); ctx.fillStyle = '#fff4f8'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  coin(-w + 40, 0, 25);
+  text(label, -20, 2, 46, money < 5 ? '#d0344f' : '#8b2c55', 'right', 900);
+  ctx.restore();
+  if (!PORTRAIT) {
+    const k = 1 + starPulse * 0.15, lab = score.toLocaleString(); ctx.font = font(44, 900); const w2 = ctx.measureText(lab).width + 96, x2 = sc.x - w - 20;
+    ctx.save(); ctx.translate(x2, sc.y); ctx.scale(k, k); rr(-w2, -35, w2, 70, 35); ctx.fillStyle = '#fff4f8'; ctx.fill(); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+    starPath(-w2 + 38, 0, 24); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke(); text(lab, -20, 2, 44, '#8b2c55', 'right', 900); ctx.restore();
+  }
+}
+
+function drawParticles(filter) {
+  for (const q of particles) {
+    if (filter && !filter(q)) continue;
+    const a = clamp(q.life / q.max);
+    ctx.save(); ctx.globalAlpha = q.season ? Math.min(1, a * 3) * 0.85 : a;
+    switch (q.type) {
+      case 'spark': starPath(q.x, q.y, q.size, 0.4); ctx.fillStyle = q.col; ctx.fill(); break;
+      case 'text': text(q.text, q.x, q.y, q.size, q.col, 'center', 900, q.outline || '#a8325f', 8); break;
+      case 'smoke': { const r = q.size * (1.8 - a); ctx.globalAlpha = a * 0.45; ctx.fillStyle = q.col; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill(); break; }
+      case 'ember': { ctx.globalCompositeOperation = 'lighter'; const r = q.size * (0.6 + a * 0.6), [cr, cg, cb] = q.rgb || [255, 140, 40]; const gg = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r * 4); gg.addColorStop(0, `rgba(${Math.min(255, cr + 60)},${Math.min(255, cg + 80)},${Math.min(255, cb + 80)},1)`); gg.addColorStop(0.3, `rgba(${cr},${cg},${cb},0.8)`); gg.addColorStop(1, `rgba(${cr},${cg},${cb},0)`); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(q.x, q.y, r * 4, 0, TAU); ctx.fill(); break; }
+      case 'drip': ctx.fillStyle = q.col; ctx.beginPath(); ctx.arc(q.x, q.y, q.size, 0, TAU); ctx.fill(); break;
+      case 'fall': drawImg(q.img, q.x, q.y, q.size, q.rot, 1); break;
+      case 'snow': ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(q.x, q.y, q.size, 0, TAU); ctx.fill(); break;
+      case 'petal': ctx.translate(q.x, q.y); ctx.rotate(q.rot); ctx.fillStyle = q.col; ctx.beginPath(); ctx.ellipse(0, 0, q.size, q.size * 0.55, 0, 0, TAU); ctx.fill(); break;
+      case 'leaf': ctx.translate(q.x, q.y); ctx.rotate(q.rot); ctx.fillStyle = q.col; ctx.beginPath(); ctx.moveTo(-q.size, 0); ctx.quadraticCurveTo(0, -q.size * 0.7, q.size, 0); ctx.quadraticCurveTo(0, q.size * 0.7, -q.size, 0); ctx.fill(); break;
+      case 'glow': { ctx.globalAlpha = Math.sin(a * Math.PI) * 0.8; const gg = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.size * 3); gg.addColorStop(0, q.col); gg.addColorStop(1, 'rgba(255,246,176,0)'); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(q.x, q.y, q.size * 3, 0, TAU); ctx.fill(); break; }
+    }
+    ctx.restore();
+  }
+}
+
+function drawHeld() {
+  if (!held) return;
+  if (held.item) {
+    const it = held.item, onPrep = screen === 1 && held.src !== 'grill';
+    const size = onPrep ? (it.kind === 'chicken' ? L.cutSize : MEAT[it.kind].plate * L.plate.d) : MEAT[it.kind].grill * L.grill.R * 1.05;
+    drawMeat(it, held.x, held.y, size, onPrep ? 0 : it.rot);
+  } else {
+    const ing = ING[held.k], size = held.k === 'plate' ? L.plate.d : screen === 1 ? ing.size * L.plate.d : held.k === 'cheese' ? MEAT.patty.grill * L.grill.R : ing.size * L.plate.d;
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12;
+    drawImg(IMG[held.img], held.x, held.y, size, ing.vert ? Math.PI / 2 : held.rot);
+    ctx.restore();
+  }
+}
+
+// the wand lying at each station (world space)
+function drawWand(s) {
+  const tool = toolBy[s]; if (tool === 'sauce') return;
+  const img = IMG['wand_' + tool]; if (!img || !img.width) return;
+  const g = wandGeom(s), k = g.h / img.height, w = img.width * k;
+  const gs = gesture, active = s === screen && gs && gs.kind === 'wand';
+  // a new tool pops in inside a star bubble
+  if (wandPop && wandPop.s === s && time - wandPop.t < 1.1) {
+    const t = time - wandPop.t, e = t < 0.3 ? 1 + 0.15 * Math.sin(t / 0.3 * Math.PI) : 1, sc = Math.min(1, t / 0.18) * e, al = 1 - clamp((t - 0.6) / 0.5);
+    const mx = g.tip.x + g.dir.x * g.len * 0.45, my = g.tip.y + g.dir.y * g.len * 0.45, r = g.len * 0.62 * sc;
+    ctx.save(); ctx.globalAlpha = al * 0.9; ctx.translate(mx, my); ctx.rotate(t * 0.6);
+    starPath(0, 0, r, 0.62); const gr = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r); gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(1, 'rgba(255,190,220,0.75)');
+    ctx.fillStyle = gr; ctx.fill(); ctx.lineWidth = 8; ctx.strokeStyle = '#ff8fbf'; ctx.stroke(); ctx.restore();
+  }
+  ctx.save(); ctx.translate(g.tip.x, g.tip.y); ctx.rotate(WAND_ANG);
+  if (tool === 'tongs' && tongsClosed && s === screen) ctx.scale(0.8, 1);
+  ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = active ? 20 : 12; ctx.shadowOffsetX = active ? 12 : 6; ctx.shadowOffsetY = active ? 16 : 8;
+  ctx.drawImage(img, -w / 2, -g.head * g.h, w, g.h);
+  ctx.restore();
+  // the handle (the only part you can grab) gets a soft glow
+  if (!active) {
+    const hx = g.tip.x + g.dir.x * g.len * 0.72, hy = g.tip.y + g.dir.y * g.len * 0.72, pulse = 0.25 + 0.12 * Math.sin(time * 3 + s);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const gg = ctx.createRadialGradient(hx, hy, 0, hx, hy, 70); gg.addColorStop(0, 'rgba(255,200,230,' + pulse + ')'); gg.addColorStop(1, 'rgba(255,200,230,0)'); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(hx, hy, 70, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  // holding the head on food: a ring fills up until it grabs
+  if (active && gs.dwellItem && gs.dwell > 0.06 && !held) {
+    const pr = clamp(gs.dwell / GRAB_TIME), r = 46;
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(g.tip.x, g.tip.y, r, 0, TAU); ctx.stroke();
+    ctx.lineWidth = 8; ctx.strokeStyle = '#ff5f9c'; ctx.beginPath(); ctx.arc(g.tip.x, g.tip.y, r, -Math.PI / 2, -Math.PI / 2 + pr * TAU); ctx.stroke(); ctx.restore();
+  }
+  if (active && Math.random() < 0.3) particles.push({ type: 'spark', x: g.tip.x + rand(-10, 10), y: g.tip.y + rand(-10, 10), vx: rand(-40, 40), vy: rand(-60, 0), life: 0.4, max: 0.4, size: rand(5, 9), rot: 0, vr: 3, col: pick(['#fff', '#ffd1e3', '#ffe680']) });
+}
+// squeeze bottle: points down, nozzle at your finger (screen space)
+function drawSauceCursor() {
+  if (scene !== 'play' || summary || !pointer.seen || screen !== 1 || curTool() !== 'sauce' || saucePop) return;
+  if (pointer.type !== 'mouse' && !pointer.down) return;
+  if (gesture && (gesture.kind === 'pan' || gesture.kind === 'btn' || gesture.kind === 'none' || gesture.kind === 'drag')) return;
+  if (!pointer.down && (inRect(pointer, L.shelf) || inRect(pointer, L.tools) || !inRect(pointer, L.stage))) return;
+  const img = IMG['sauce_' + sauceSel]; if (!img || !img.width) return;
+  const h = PORTRAIT ? 290 : 250, w = img.width * h / img.height;
+  ctx.save(); ctx.translate(pointer.x, pointer.y); ctx.rotate(Math.PI + 0.12);
+  ctx.globalAlpha = 0.97; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 14; ctx.shadowOffsetX = -8; ctx.shadowOffsetY = -10;
+  ctx.drawImage(img, -w / 2, -h * 0.02, w, h);
+  ctx.restore();
+}
+
+function drawToasts() {
+  if (!toasts.length) return;
+  const t = toasts[toasts.length - 1];
+  const y = PORTRAIT ? L.stage.y + L.stage.h - 40 : L.stage.y + L.stage.h - 34;
+  const cx = PORTRAIT ? LW / 2 - 60 : L.stage.x + L.stage.w / 2 - 120, maxW = PORTRAIT ? 900 : 1100;
+  const px = fitText(t.t, maxW - 50, 34, 800);
+  ctx.font = font(px, 800); const tw = Math.min(maxW, ctx.measureText(t.t).width + 50);
+  const a = clamp((t.until - time) * 3) * clamp((time - t.born) * 6);
+  ctx.save(); ctx.globalAlpha = a; rr(cx - tw / 2, y - 32, tw, 64, 32); ctx.fillStyle = 'rgba(139,44,85,0.92)'; ctx.fill();
+  text(t.t, cx, y + 1, px, '#fff', 'center', 800); ctx.restore();
+}
+
+function drawSummary() {
+  if (!summary) return;
+  const r = summary.res, a = clamp((time - summary.born) * 4);
+  ctx.save(); ctx.globalAlpha = a * 0.35; ctx.fillStyle = '#5a1a36'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
+  const w = PORTRAIT ? 860 : 900, lh = 50, h = 200 + r.lines.length * lh, x = LW / 2 - w / 2, y = LH / 2 - h / 2 + (1 - a) * 60;
+  ctx.save(); ctx.globalAlpha = a; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 30;
+  rr(x, y, w, h, 36); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 7; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  const title = { happy: 'Magical!', embarrassed: 'Almost!', mad: 'Burnt…', upset: 'Order failed' }[r.face];
+  text(title, LW / 2, y + 60, 64, '#c2417a', 'center', 900);
+  r.lines.forEach((l, i) => {
+    const ly = y + 120 + i * lh;
+    check(x + 60, ly, l.ok, 32);
+    text(l.t, x + 96, ly, fitText(l.t, w - 260, 34, 800), l.ok ? '#6d2443' : '#b0446f', 'left', 800);
+    if (l.n) { text('+' + l.n, x + w - 80, ly, 36, '#c98a00', 'right', 900); starPath(x + w - 52, ly, 16); ctx.fillStyle = '#ffcf33'; ctx.fill(); }
+  });
+  const foot = '+' + (r.stars + r.during) + '\u2605   \u00b7   paid $' + r.paid + (r.tip ? ' (tip $' + r.tip + ')' : '') + '   \u00b7   spent $' + (r.spent || 0);
+  text(foot, LW / 2, y + h - 50, fitText(foot, w - 60, 38, 900), '#8b2c55', 'center', 900);
+  ctx.restore();
+}
+
+function drawOver() {
+  const o = over, a = clamp((time - o.born) * 2);
+  ctx.save(); ctx.globalAlpha = 0.45 * a; ctx.fillStyle = '#5a1a36'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
+  const img = IMG['girl_' + o.face];
+  const gh = PORTRAIT ? LH * 0.5 : LH * 0.92, bob = Math.sin(time * 2) * 6;
+  const gx = PORTRAIT ? LW * 0.3 : LW * 0.24, gy = PORTRAIT ? LH * 0.2 : LH * 0.06;
+  if (img && img.width) { const k = gh / img.height; ctx.globalAlpha = a; ctx.drawImage(img, gx - img.width * k / 2, gy + bob + (1 - a) * 80, img.width * k, gh); ctx.globalAlpha = 1; }
+  // speech bubble with her comment
+  const bw = PORTRAIT ? 600 : 760, bx = PORTRAIT ? LW - bw - 30 : LW * 0.44, by = PORTRAIT ? LH * 0.17 : LH * 0.1;
+  ctx.font = font(40, 800); const words = o.line.split(' '), lines = []; let cur = '';
+  words.forEach(wd => { const t = cur ? cur + ' ' + wd : wd; if (ctx.measureText(t).width > bw - 70 && cur) { lines.push(cur); cur = wd; } else cur = t; }); if (cur) lines.push(cur);
+  const bh = 110 + lines.length * 52;
+  ctx.save(); ctx.globalAlpha = a; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 24;
+  rr(bx, by, bw, bh, 40); ctx.fillStyle = '#fff'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 6; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  text(GIRL_NAME + ' says:', bx + 40, by + 50, 34, '#c2417a', 'left', 900);
+  lines.forEach((ln, i) => text(ln, bx + 40, by + 104 + i * 52, 40, '#6d2443', 'left', 800));
+  ctx.restore();
+  // results card
+  const cw = PORTRAIT ? 860 : 760, cx0 = PORTRAIT ? LW / 2 - cw / 2 : LW * 0.44, cy0 = PORTRAIT ? LH * 0.62 : by + bh + 40, ch = 330;
+  ctx.save(); ctx.globalAlpha = a; ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 24;
+  rr(cx0, cy0, cw, ch, 36); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 7; ctx.strokeStyle = '#e7739f'; ctx.stroke();
+  text(o.why === 'broke' ? 'Out of money!' : 'Out of hearts!', cx0 + cw / 2, cy0 + 56, 48, '#c2417a', 'center', 900);
+  text('Final score', cx0 + cw / 2, cy0 + 120, 34, '#8b2c55', 'center', 800);
+  starPath(cx0 + cw / 2 - 150, cy0 + 188, 34); ctx.fillStyle = '#ffcf33'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#d08f00'; ctx.stroke();
+  text(o.score.toLocaleString(), cx0 + cw / 2 + 20, cy0 + 190, 80, '#8b2c55', 'center', 900);
+  { const ln = o.orders + ' orders served  ·  Best ' + best.toLocaleString() + (o.newBest ? '  — new best!' : ''); text(ln, cx0 + cw / 2, cy0 + 278, fitText(ln, cw - 40, 32, 800), '#6d2443', 'center', 800); }
+  ctx.restore();
+  if (time - o.born > 0.8) overButtons().forEach(b => button(b, b.k === 'again' ? 'Play again' : 'Title', b.k === 'again' ? { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 44 } : { px: 44 }));
+}
+
+function drawTitle() {
+  const logo = IMG.logo;
+  const lh = PORTRAIT ? Math.min(1500, LH - 620) : 760;
+  const bob = Math.sin(time * 1.6) * 8;
+  if (logo && logo.width) { const k = lh / logo.height; ctx.drawImage(logo, LW / 2 - logo.width * k / 2, (PORTRAIT ? 120 : 20) + bob, logo.width * k, lh); }
+  const ty = PORTRAIT ? LH - 400 : 830, pulse = 1 + Math.sin(time * 4) * 0.04;
+  ctx.save(); ctx.translate(LW / 2, ty); ctx.scale(pulse, pulse); text('Tap to play!', 0, 0, 64, '#fff', 'center', 900, '#c2417a', 12); ctx.restore();
+  titleButtons().forEach(b => button(b, b.k === 'off' ? 'Music off' : '♪ Music on', (b.k === 'on') === musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 34 } : { px: 34 }));
+  text('Best score: ' + best.toLocaleString(), LW / 2, PORTRAIT ? LH - 120 : 1020, 40, '#fff', 'center', 900, '#c2417a', 10);
+}
+
+function draw() {
+  drawBackground();
+  setLogical();
+  if (scene === 'title') { drawParticles(q => q.season); drawTitle(); return; }
+  if (scene === 'over') { drawParticles(q => q.season); drawOver(); return; }
+  if (scene !== 'play') return;
+  drawParticles(q => q.season);
+  // ---- stations (world space)
+  const cx = camX();
+  ctx.save(); ctx.translate(-cx, 0);
+  if (cx < LW * 0.999) drawGrill();
+  if (cx > 1) drawPrep();
+  drawParticles(q => !q.ui && (q.type === 'smoke' || q.type === 'drip' || q.type === 'ember'));
+  drawArrow(L.arrows[0], 'Prep'); drawArrow(L.arrows[1], 'Grill');
+  drawBin(L.bins[0]); drawBin(L.bins[1]);
+  if (cx < LW * 0.999) drawLidBtn();
+  ctx.restore();
+  // ---- interface (screen space)
+  drawGirl();
+  const tongsOnTop = held && held.tool && curTool() === 'tongs';
+  ctx.save(); ctx.translate(-cx, 0); for (const sIdx of [0, 1]) if (!(tongsOnTop && sIdx === screen)) drawWand(sIdx);
+  // the flipper slides under food: that food sits on top of the flipper head, lifted a touch
+  { const fu = flipperUnder(); if (fu) { const c = grillToL(fu.x, fu.y), k = clamp(gesture.dwell / 0.2); drawMeat(fu, c.x, c.y - k * 10, MEAT[fu.kind].grill * L.grill.R * (1 + k * 0.04), fu.rot); } }
+  ctx.restore();
+  drawTicket();
+  drawShelf();
+  drawTools();
+  drawHUD();
+  drawGrillWarning();
+  ctx.save(); ctx.translate(-cx, 0); drawParticles(q => !q.ui && q.type !== 'smoke' && q.type !== 'drip' && q.type !== 'ember'); ctx.restore();
+  drawParticles(q => q.ui && !q.season);
+  drawHeld();
+  if (tongsOnTop) { ctx.save(); ctx.translate(-camX(), 0); drawWand(screen); ctx.restore(); }
+  drawSauceCursor();
+  drawToasts();
+  drawSummary();
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - (lastNow || now)) / 1000); lastNow = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- boot
+window.addEventListener('resize', layout);
+window.addEventListener('orientationchange', () => setTimeout(layout, 120));
+document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) actx.suspend(); else actx.resume(); });
+layout();
+loadAssets(() => {
+  const ld = document.getElementById('loading'); if (ld) { ld.style.opacity = 0; setTimeout(() => ld.remove(), 450); }
+  scene = 'title';
+  if (window.__MGS_TEST) window.__MGS = {
+    get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
+    setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
+    newOrder, goScreen, setLives(n) { lives = n; }, setMoney(n) { money = n; }, wand: s => { const g = wandGeom(s); return { tip: { ...g.tip }, end: { ...g.end }, cam: camX() }; }, toScr, scr: () => ({ S, OX, OY }), get scene() { return scene; }, boardPos: () => { const it = boardItem(); return it ? boardPos(it) : null; }, placePlate() { plate.placed = true; plate.ox = 0; plate.oy = 0; }, setOrder(o) { Object.assign(order, o); shapeCache = null; }, closeSummary,
+    bins: () => L.bins, music: () => Object.keys(musicBufs), track: () => musicPlaying, rate: () => musicSrc ? +musicSrc.playbackRate.value.toFixed(3) : 0, toScreen: (x, y) => ({ x: OX + (x - camX()) * S, y: OY + y * S }),
+    guide: () => { const r = order.sauces.find(q => q.sauce === sauceSel); if (!r) return null; return guideFor(r).map(poly => poly.map(([x, y]) => { const p = plateToL(x, y); return [OX + (p.x - camX()) * S, OY + p.y * S]; })); }
+  };
+});
+requestAnimationFrame(frame);
+})();
