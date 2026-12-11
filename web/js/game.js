@@ -141,7 +141,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.23';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.24';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -1109,7 +1109,7 @@ function onUp(e, p) {
         else if (tool === 'flipper' || tool === 'tongs') toast('Rest the ' + (tool === 'flipper' ? 'Flipper' : 'Tongs') + ' on food and hold to grab it. Swipe up fast on the handle to flip!', 2.6);
       }
       tongsClosed = false; const off = wandOffScreen(screen); clampWand(screen); wandHomeIfOff(screen, off);
-      pressTarget = screen === 0 && tool === 'flipper' && !wasCarrying && !wandFloat && g.pressMode && lidT < 0.4 ? grillItemAt(wandAt(0)) : null;   // let go while pressing: it keeps pressing
+      if (screen === 0) pressTarget = null;   // pressing only lasts while you hold the Flipper
       break;
     }
     case 'stroke': endStroke(); break;
