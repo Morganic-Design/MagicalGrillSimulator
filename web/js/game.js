@@ -206,6 +206,7 @@ function layout() {
   // ---- grill station (screen 0)
   let gw = PORTRAIT ? Math.min(1260, st.h * 1.02 * 900 / 771) : Math.min(st.w * 1.02, st.h * 1.1 * 900 / 771);
   L.grill = { cx: PORTRAIT ? LW / 2 : st.x + (st.w - 200) / 2, cy: st.y + st.h / 2 + (PORTRAIT ? 0 : 6), w: gw };
+  { const sz = gw * 0.86, hw = sz * 0.27, hh = Math.max(56, sz * 0.07); L.lidHandle = { x: L.grill.cx - hw, y: L.grill.cy - hh, w: hw * 2, h: hh * 2, world: true }; }   // the handle in the middle of the lid art
   L.grill.R = gw * 0.385; L.grill.h = gw * 771 / 900;
   L.lidBtn = PORTRAIT ? { x: LW - 82, y: st.y + 78, r: 64 } : { x: Math.min(LW - 120, L.grill.cx + gw * 0.5 + 40), y: st.y + 90, r: 62 };
   { const r = PORTRAIT ? 70 : 64, x = PORTRAIT ? 92 : st.x + 86, y = st.y + (PORTRAIT ? 100 : 92);
@@ -782,7 +783,7 @@ window.addEventListener('keydown', e => {
 function spaceAction() {
   if (!settled() || screen !== 0) return;
   const tool = curTool(), it = lidT < 0.4 ? wandItemAt(wandAt(0)) : null;
-  if (lidT >= 0.4) { toast('The lid is on! Tap Open to lift it.', 1.6); return; }
+  if (lidT >= 0.4) { toast('The lid is on! Tap its handle or Open to lift it.', 1.6); return; }
   if (!it || it.st !== 'grill') { toast('Line the wand up with some food first.', 1.6); return; }
   if (tool === 'flipper' || tool === 'tongs') {
     if (MEAT[it.kind].quarter) {
@@ -921,10 +922,11 @@ function onDown(e, p) {
     const W = wandAt(screen);
     gesture.kind = 'wand'; gesture.off = { x: W.x - fw.x, y: W.y - fw.y }; gesture.rest = { x: W.x, y: W.y };
     gesture.dwellItem = (tool === 'flipper' || tool === 'tongs') ? wandItemAt(W) : null; gesture.dwell = gesture.dwellItem ? 0.15 : 0;   // already lined up
-    if (screen === 0 && lidT > 0.6 && inGrate(W)) toast('The lid is on! Tap Open to lift it.', 1.8);
+    if (screen === 0 && lidT > 0.6 && inGrate(W)) toast('The lid is on! Tap its handle or Open to lift it.', 1.8);
     if (tool === 'knife' && screen === 1) { gesture.item = boardItemAt(W) || boardItem(); gesture.tpath = [{ ...W }]; }
     return;
   }
+  if (screen === 0 && lidOn && lidT > 0.6 && inRect(fw, L.lidHandle)) { gesture.kind = 'btn'; gesture.btn = L.lidHandle; return; }   // tap the lid's handle to lift it
   gesture.kind = 'maybePan';
   if (!tipsSeen.wandTouch && (screen === 0 ? inGrate(fw) : onBoard(fw))) { tipsSeen.wandTouch = 1; toast('Grab the wand by its handle to move it!', 2.4); }
 }
@@ -1039,7 +1041,7 @@ function pressButton(b) {
     openPause();
   } else if (b.scr !== undefined) {
     goScreen(b.scr);
-  } else if (b === L.lidBtn) {
+  } else if (b === L.lidBtn || b === L.lidHandle) {
     lidOn = !lidOn; SFX.lid(); toast(lidOn ? 'Lid on: cooks much faster, warms the top side and melts cheese!' : 'Lid off!', 2);
   } else if (b.k === 'serve') {
     if (!plateBase()) { toast('Build the dish on the plate first!', 2); return; }
