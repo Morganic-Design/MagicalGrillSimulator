@@ -141,7 +141,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.25';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.26';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -729,6 +729,7 @@ function newOrder() {
   o.target = Math.round((55 * 1.5 + (DISH_MEAT[dish] === 'chicken' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
   o.patience = Math.round(o.target * Math.max(1.3, 2.4 - hl * 0.018));   // after this the customer leaves
   order = o; lostSet = new Set(); plate = newPlate(); shapeCache = null;
+  saveRun();   // auto save: start of the level
   if (orderNo === 1) { say('Hi! I\u2019m ' + GIRL_NAME + '!', 2.6); toast('Drag food from the shelf onto the grill to start!', 4.5); }
   else say(pick(['Order up!', 'New order!', 'Let\u2019s cook!', 'Ooh, ' + dishTitle(o).toLowerCase() + '!']), 2.2);
   if (hl > 0) { popText('Level ' + (hl + 1) + '!  Stars \u00d7' + o.mult.toFixed(2).replace(/\.?0+$/, ''), LW / 2, L.stage.y + 120, '#fff6c8', 52); if (hl % 4 === 0) toast(pick(['Customers are getting pickier!', 'Prices went up a little…', 'Customers are less patient now!']), 2.4); else if (o.heat > 0 && hl % 2 === 0) toast('The grill is getting hotter!', 2.2); }
@@ -1469,6 +1470,7 @@ function serve() {
   (res.face === 'happy' ? SFX.yay : res.face === 'embarrassed' ? SFX.chime : SFX.sad)();
   summary = { res, born: time, orderNo };
   plate.leaving = true;
+  if (lives > 0) saveRun({ next: true, plate: null });   // auto save: end of the level (continue goes on to the next order)
 }
 function customerLeft() {
   const o = order, res = { lines: [{ t: 'The customer got tired of waiting…', n: 0, ok: false }], stars: 0, face: 'upset', during: o.stars, spent: o.spent, failed: true, secs: time - o.start, paid: 0, tip: 0 };
@@ -1477,12 +1479,58 @@ function customerLeft() {
   setFace('upset', 4); say(pick(['They left…', 'Too slow!', 'Waaah, come back!']), 3); SFX.sad();
   if (held && !held.item) held = null;
   summary = { res, born: time, orderNo }; plate.leaving = true;
+  if (lives > 0) saveRun({ next: true, plate: null });   // auto save: end of the level (continue goes on to the next order)
 }
 function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
 function closeSummary() {
   summary = null;
   if (lives <= 0) { gameOver('hearts'); return; }
   newOrder(); goScreen(0);
+}
+// ---------------------------------------------------------------- saving
+// One saved run in storage ('run'). Auto-saved at the start of each level and right after each order is served;
+// Save & quit (pause menu) saves the exact moment. Cleared at game over.
+const SAVE_V = 1;
+let saveFlag = null;   // cached: is there a saved run?
+function hasSave() { if (saveFlag === null) { const r = store.get('run', null); saveFlag = !!(r && r.v === SAVE_V); } return saveFlag; }
+function clearSave() { store.set('run', null); saveFlag = false; }
+function snapshot(extra) {
+  // food being carried goes back where it came from; a loose ingredient in hand is simply let go (it isn't paid for until dropped)
+  const its = items.map(it => it.st === 'held' ? { ...it, st: 'grill', anim: null } : { ...it, anim: null });
+  const marks = grimeMarks.map(m => { const { lumps, ...r } = m; return r; });
+  return { v: SAVE_V, at: Date.now(), money, score, lives, runOrders, orderNo, lastDishes, lastFail, seasonIdx, items: its, plate: plate && { ...plate, leaving: false, alpha: 1, x: 0 },
+    order, lost: [...lostSet], grime, grimeMarks: marks, lidOn, time, screen, sauceSel, nextId, wandPos, tipsSeen, seenPrepHint, ...extra };
+}
+function saveRun(extra) { if (scene === 'play') { store.set('run', snapshot(extra)); saveFlag = null; } }
+function continueRun() {
+  const r = store.get('run', null);
+  if (!r || r.v !== SAVE_V) { clearSave(); newRun(); return; }
+  try {
+    money = r.money; score = r.score; lives = r.lives; runOrders = r.runOrders; orderNo = r.orderNo; lastDishes = r.lastDishes || []; lastFail = r.lastFail || '';
+    seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); order = r.order; lostSet = new Set(r.lost || []);
+    grime = r.grime || 0; grimeMarks = r.grimeMarks || []; lidOn = !!r.lidOn; lidT = lidOn ? 1 : 0; time = r.time || 0;
+    screen = r.screen || 0; camT = screen; sauceSel = r.sauceSel || sauceSel; nextId = Math.max(nextId, r.nextId || 1);
+    wandPos = r.wandPos || [null, null]; tipsSeen = r.tipsSeen || tipsSeen; seenPrepHint = !!r.seenPrepHint;
+    held = null; gesture = null; summary = null; particles = []; toasts = []; shapeCache = null; gunkKey = ''; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null; paused = false;
+    scene = 'play';
+    if (r.next || !order) newOrder();   // saved right after serving: carry on with the next order
+    else toast('Welcome back! Picking up where you left off.', 2.6);
+    if (musicOn) { musicMode = wantTrack(); playMusic(); }
+  } catch (e) { clearSave(); newRun(); }
+}
+// starting a new game over a saved run ends that run: its score counts for the best score and the leaderboard
+function finishSavedRun() {
+  const r = store.get('run', null); clearSave();
+  if (!r || r.v !== SAVE_V || !(r.score > 0)) return;
+  if (r.score > best) { best = r.score; store.set('best', best); }
+  const sc = r.score, lvl = r.order ? r.order.level + 1 : 1, ord = r.runOrders || 0;
+  if (!playerName()) setTimeout(() => askName('Your last run scored ' + sc.toLocaleString() + '! What’s your name for the leaderboard?', () => postScore(sc, lvl, ord)), 600);
+  else postScore(sc, lvl, ord);
+}
+function saveAndQuit() {
+  if (scene !== 'play') return;
+  saveRun(); held = null; gesture = null; paused = false; scene = 'title'; titleConfirm = false; girl.face = 'neutral'; girl.until = 0;
+  if (musicOn) { musicMode = wantTrack(); playMusic(); }
 }
 // ---------------------------------------------------------------- run start / game over
 function newRun() {
@@ -1492,6 +1540,7 @@ function newRun() {
 }
 let over = null;
 function gameOver(why) {
+  clearSave();
   if (score > best) { best = score; store.set('best', best); }
   const sc = score;
   let face, line;
@@ -1653,8 +1702,8 @@ function toggleMusic() {
   if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); }
 }
 function pauseButtons() {
-  const w = PORTRAIT ? 620 : 560, h = PORTRAIT ? 110 : 96, gap = PORTRAIT ? 30 : 22, x = LW / 2 - w / 2, n = 4, y0 = LH / 2 - (n * h + (n - 1) * gap) / 2 + (PORTRAIT ? 60 : 50);
-  return ['resume', 'music', 'board', 'end'].map((k, i) => ({ k, x, y: y0 + i * (h + gap), w, h }));
+  const w = PORTRAIT ? 620 : 560, h = PORTRAIT ? 110 : 96, gap = PORTRAIT ? 30 : 22, x = LW / 2 - w / 2, n = 5, y0 = LH / 2 - (n * h + (n - 1) * gap) / 2 + (PORTRAIT ? 60 : 50);
+  return ['resume', 'music', 'board', 'save', 'end'].map((k, i) => ({ k, x, y: y0 + i * (h + gap), w, h }));
 }
 function pauseDown(p) {
   if (rt - pausedAt < 0.15) return;
@@ -1663,6 +1712,7 @@ function pauseDown(p) {
   if (b.k === 'resume') closePause();
   else if (b.k === 'music') toggleMusic();
   else if (b.k === 'board') openLeaderboard();
+  else if (b.k === 'save') saveAndQuit();
   else if (b.k === 'end') { closePause(); endRun(); }
 }
 function endRun() { if (scene !== 'play') return; held = null; gameOver('quit'); }
@@ -1680,6 +1730,7 @@ function drawPause() {
     if (b.k === 'resume') button(b, 'Resume', { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px });
     else if (b.k === 'music') button(b, musicOn ? '\u266a Music: On' : '\u266a Music: Off', musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px } : { px });
     else if (b.k === 'board') button(b, 'Leaderboard', { px });
+    else if (b.k === 'save') button(b, 'Save & quit', { c1: '#d9f2ff', c2: '#9fd8ff', border: '#3a8fc0', col: '#123f5c', px });
     else button(b, 'End run (keep score)', { c1: '#ffd6d6', c2: '#ff9f9f', border: '#c0213a', col: '#7a1020', px });
   });
   ctx.restore();
@@ -1692,10 +1743,31 @@ function titleButtons() {
   const w2 = 290, x1 = cx - (w2 * 3 + gap * 2) / 2;
   return ['on', 'off', 'board'].map((k, i) => ({ k, x: x1 + i * (w2 + gap), y: by, w: w2, h: 84 }));
 }
+let titleConfirm = false;
+function titlePlayButtons() {
+  const cx = LW / 2, w = PORTRAIT ? 460 : 400, h = PORTRAIT ? 120 : 90, gap = 30, y = PORTRAIT ? LH - 470 : 796;   // landscape: between the logo and the music buttons
+  return [{ k: 'continue', x: cx - w - gap / 2, y, w, h }, { k: 'new', x: cx + gap / 2, y, w, h }];
+}
+function confirmButtons() {
+  const w = PORTRAIT ? 300 : 280, h = PORTRAIT ? 110 : 96, gap = 40, y = LH / 2 + (PORTRAIT ? 70 : 50);
+  return [{ k: 'yes', x: LW / 2 - w - gap / 2, y, w, h }, { k: 'no', x: LW / 2 + gap / 2, y, w, h }];
+}
 function titleDown(p) {
+  if (titleConfirm) {
+    const c = confirmButtons().find(b => inRect(p, b)); if (!c) return;
+    SFX.click(); titleConfirm = false;
+    if (c.k === 'yes') { finishSavedRun(); SFX.wand(); if (musicOn && !musicPlaying) { musicMode = PLAYLIST[0]; playMusic(); } newRun(); }
+    return;
+  }
+  if (hasSave()) {
+    const pb = titlePlayButtons().find(b => inRect(p, b));
+    if (pb && pb.k === 'continue') { SFX.wand(); continueRun(); return; }
+    if (pb && pb.k === 'new') { SFX.click(); titleConfirm = true; return; }
+  }
   const b = titleButtons().find(b => inRect(p, b));
   if (b && b.k === 'board') { SFX.click(); openLeaderboard(); return; }
   if (b) { musicOn = b.k === 'on'; store.set('music', musicOn ? 'on' : 'off'); SFX.click(); if (!musicOn) { musicMode = 'off'; stopMusic(); } else { musicMode = wantTrack(); playMusic(); } return; }
+  if (hasSave()) return;   // with a saved run, use Continue or New game
   SFX.wand(); if (musicOn && !musicPlaying) { musicMode = PLAYLIST[0]; playMusic(); }
   newRun();
 }
@@ -2289,10 +2361,21 @@ function drawTitle() {
   const bob = Math.sin(time * 1.6) * 8;
   if (logo && logo.width) { const k = lh / logo.height; ctx.drawImage(logo, LW / 2 - logo.width * k / 2, (PORTRAIT ? 120 : 20) + bob, logo.width * k, lh); }
   const ty = PORTRAIT ? LH - 400 : 830, pulse = 1 + Math.sin(time * 4) * 0.04;
-  ctx.save(); ctx.translate(LW / 2, ty); ctx.scale(pulse, pulse); text('Tap to play!', 0, 0, 64, '#fff', 'center', 900, '#c2417a', 12); ctx.restore();
+  if (hasSave()) {
+    const pxs = PORTRAIT ? 46 : 42;
+    titlePlayButtons().forEach(b => button(b, b.k === 'continue' ? 'Continue' : 'New game', b.k === 'continue' ? { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: pxs } : { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: pxs }));
+  } else { ctx.save(); ctx.translate(LW / 2, ty); ctx.scale(pulse, pulse); text('Tap to play!', 0, 0, 64, '#fff', 'center', 900, '#c2417a', 12); ctx.restore(); }
   titleButtons().forEach(b => b.k === 'board' ? button(b, 'Leaderboard', { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 34 }) : button(b, b.k === 'off' ? 'Music off' : '♪ Music on', (b.k === 'on') === musicOn ? { c1: '#ff9cc4', c2: '#ff6fa6', border: '#c2417a', col: '#fff', px: 34 } : { px: 34 }));
   text('Best score: ' + best.toLocaleString(), LW / 2, PORTRAIT ? LH - 120 : 1020, 40, '#fff', 'center', 900, '#c2417a', 10);
   text(VERSION, LW - 28, LH - 28, 30, '#fff', 'right', 800, '#c2417a', 8);
+  if (titleConfirm) {   // New game over a saved run: ask first
+    ctx.save(); ctx.globalAlpha = 0.62; ctx.fillStyle = '#3d1026'; ctx.fillRect(-1000, -1000, LW + 2000, LH + 2000); ctx.restore();
+    const bs = confirmButtons(), cw = PORTRAIT ? 860 : 760, top = bs[0].y - (PORTRAIT ? 250 : 220), bot = bs[0].y + bs[0].h + 60;
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 30; rr(LW / 2 - cw / 2, top, cw, bot - top, 44); ctx.fillStyle = '#fffaf2'; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.lineWidth = 8; ctx.strokeStyle = '#e7739f'; ctx.stroke(); ctx.restore();
+    text('Start a new game?', LW / 2, top + (PORTRAIT ? 90 : 80), PORTRAIT ? 60 : 54, '#c2417a', 'center', 900);
+    text('Your saved run will be lost.', LW / 2, top + (PORTRAIT ? 160 : 140), 36, '#8b2c55', 'center', 800);
+    bs.forEach(b => button(b, b.k === 'yes' ? 'Yes' : 'No', b.k === 'yes' ? { c1: '#ffd6d6', c2: '#ff9f9f', border: '#c0213a', col: '#7a1020', px: 44 } : { c1: '#ffe6a3', c2: '#ffc94a', border: '#d48f12', col: '#7a4300', px: 44 }));
+  }
 }
 
 function draw() {
@@ -2355,7 +2438,7 @@ loadAssets(() => {
   scene = 'title';
   initLeaderboard();
   if (window.__MGS_TEST) window.__MGS = {
-    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, wandOff: sc => wandOffScreen(sc), wandFloating: () => !!wandFloat, pressed: () => { const p = pressedItem(); return p ? items.indexOf(p) : -1; }, spawn: sc => wandSpawn(sc), paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(),
+    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, wandOff: sc => wandOffScreen(sc), wandFloating: () => !!wandFloat, pressed: () => { const p = pressedItem(); return p ? items.indexOf(p) : -1; }, spawn: sc => wandSpawn(sc), paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(), playBtns: () => titlePlayButtons(), confirmBtns: () => confirmButtons(), hasSave: () => hasSave(), save: () => store.get('run', null), confirmOpen: () => titleConfirm,
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
