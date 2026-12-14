@@ -112,7 +112,7 @@ const SCREEN_NAME = ['Grill', 'Prep'];
 const COOKED = ['cooked0', 'cooked1', 'cooked2'];
 const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese', 'egg', 'skillet'],
   [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
-const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
+const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'flipper', 'knife', 'sauce']];
 const TOOL_TIP = {
   flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up. While you hold it, flick up and let go to flip it!',
   tongs: 'Tongs: rest the tips on food and hold to grab it. Grab an end to swing it around, the middle to lift it.',
@@ -122,7 +122,8 @@ const TOOL_TIP = {
   sauce: 'Draw the sauce shape with your finger. Follow the dotted guide!'
 };
 const TOOL_TIP_PREP = {
-  tongs: 'Tongs: rest the tips on anything on the board and hold to pick it up (sliced chicken, a sandwich, a bun).',
+  tongs: 'Tongs: rest the tips on food and hold to pick up that piece (and whatever sits on it).',
+  flipper: 'Flipper: rest the head on food and hold to scoop up the whole stack, sauce and all.',
   knife: 'Knife: saw the blade up and down across the chicken. Every stroke is a cut.',
   sauce: TOOL_TIP.sauce
 };
@@ -152,10 +153,11 @@ const toolBy = [store.get('toolG', 'flipper'), store.get('toolP', 'tongs')];
 let sauceSel = 'ketchup', saucePop = false;
 let items = [];            // meats on grill / board
 let plate = null;          // current plate
+let boardStacks = [];      // food stacks built on the cutting board: shaped like the plate (layers + sauce strokes), without the plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.30';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.31';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -205,7 +207,7 @@ function layout() {
     L.girl = { cx: LW - 96, bottom: L.tools.y + 110, h: 700 + Math.max(0, LH - 1920) * 0.4 };
     L.shelfCells = [cellsRow(SHELVES[0], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h), gridCells(SHELVES[1], L.shelf.x, L.shelf.y, L.shelf.w, L.shelf.h, 8)];
     L.toolCells = [cellsRow(TOOLSETS[0], L.tools.x, L.tools.y, L.tools.w, L.tools.h),
-      cellsRow([...TOOLSETS[1], 'serve'], L.tools.x, L.tools.y, L.tools.w, L.tools.h, [1, 1, 1, 1.9])];
+      cellsRow([...TOOLSETS[1], 'serve'], L.tools.x, L.tools.y, L.tools.w, L.tools.h, [1, 1, 1, 1, 1.9])];
   } else {
     L.btnMusic = { x: 16, y: 12, w: 200, h: 68 }; L.lives = { x: 228, y: 12, w: 210, h: 68 };
     L.tabs = [{ x: LW / 2 - 236, y: 12, w: 228, h: 68, scr: 0 }, { x: LW / 2 + 8, y: 12, w: 228, h: 68, scr: 1 }];
@@ -232,22 +234,26 @@ function layout() {
   L.clearBtn = { k: 'clear', world: true, x: LW + st.x + 22, y: st.y + st.h - (PORTRAIT ? 196 : 96), w: PORTRAIT ? 190 : 170, h: PORTRAIT ? 84 : 76 };
   L.arrows = [{ x: LW - 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 1, dir: 1 }, { x: LW + 56, y: PORTRAIT ? st.y + st.h * 0.3 : st.y + st.h * 0.3, r: 46, scr: 0, dir: -1 }];
   // ---- prep station (screen 1, world x offset by LW)
-  const b = L.board = {};
+  // The board is turned so its handle hangs off the edge of the screen: the work surface (the art's lower 70%) fills the stage.
+  const b = L.board = {}, USE = 0.68;
+  let A;   // the free work area on the board (world coords)
   if (PORTRAIT) {
-    b.h = Math.min((LW - 40) / 0.624, st.h / 0.655); b.w = b.h * 0.624; b.rot = 0;
-    b.cx = LW + LW / 2; b.cy = st.y + st.h - b.h / 2 + b.h * 0.012;
-    const top = b.cy - b.h / 2 + b.h * 0.335, bot = b.cy + b.h / 2 - b.h * 0.02, mh = bot - top;
-    L.plate = { cx: b.cx, cy: top + mh * 0.64, d: Math.min(b.w * 0.72, mh * 0.66) };
-    L.cutSize = Math.min(b.w * 0.62, mh * 0.5); const hc = L.cutSize * 0.42; L.boardArea = { x0: b.cx - b.w * 0.46 + hc, x1: b.cx + b.w * 0.46 - hc, y0: top + hc, y1: bot - hc };
-    const hd = L.plate.d / 2; L.plateArea = { x0: b.cx - b.w * 0.46 + hd, x1: Math.min(b.cx + b.w * 0.46 - hd, 2 * LW - 270 - hd), y0: top + hd, y1: bot - hd };
+    b.h = Math.max((LW * 1.06) / 0.624, (st.h + 30) / USE); b.w = b.h * 0.624; b.rot = Math.PI;   // handle down, off the bottom
+    b.cx = LW + LW / 2; b.cy = st.y - 14 + b.h / 2;
+    A = { x0: LW + 26, x1: 2 * LW - 26, y0: st.y + 14, y1: Math.min(st.y - 14 + b.h * USE, L.tools.y) - 14 };
   } else {
-    b.h = Math.min(st.h / 0.624, 1300); b.w = b.h * 0.624; b.rot = -Math.PI / 2;
-    const right = LW - 320; b.cx = LW + right - b.h / 2; b.cy = st.y + st.h / 2;
-    const x0 = b.cx - b.h / 2 + b.h * 0.335, x1 = b.cx + b.h / 2 - b.h * 0.02, mw = x1 - x0;
-    L.plate = { cx: x0 + mw * 0.64, cy: b.cy, d: Math.min(mw * 0.66, b.w * 0.74) };
-    L.cutSize = Math.min(mw * 0.5, b.w * 0.62); const hc = L.cutSize * 0.42; L.boardArea = { x0: x0 + hc, x1: x1 - hc, y0: b.cy - b.w * 0.46 + hc, y1: b.cy + b.w * 0.46 - hc };
-    const hd = L.plate.d / 2; L.plateArea = { x0: x0 + hd, x1: x1 - hd, y0: b.cy - b.w * 0.46 + hd, y1: b.cy + b.w * 0.46 - hd };
+    b.h = (LW - st.x + 60) / USE; b.w = b.h * 0.624; b.rot = Math.PI / 2;   // handle right, off the edge
+    b.cx = LW + st.x - 30 + b.h / 2; b.cy = st.y + st.h / 2;
+    A = { x0: LW + st.x + 18, x1: 2 * LW - 18, y0: st.y + 8, y1: LH - 12 };
   }
+  L.prepArea = A;
+  const aw = A.x1 - A.x0, ah = A.y1 - A.y0;
+  L.plate = PORTRAIT ? { cx: (A.x0 + A.x1) / 2, cy: A.y1 - Math.min(aw * 0.6, ah * 0.5) * 0.56, d: Math.min(aw * 0.6, ah * 0.5) }
+                     : { cx: A.x0 + aw * 0.6, cy: (A.y0 + A.y1) / 2, d: Math.min(ah * 0.8, aw * 0.42) };
+  L.cutSize = L.plate.d * 0.76;
+  { const hd = L.plate.d / 2; L.plateArea = { x0: A.x0 + hd, x1: A.x1 - hd, y0: A.y0 + hd, y1: A.y1 - hd }; }
+  { const hc = L.cutSize * 0.42; L.boardArea = { x0: A.x0 + hc, x1: A.x1 - hc, y0: A.y0 + hc, y1: A.y1 - hc }; }
+  { const hs = L.plate.d * 0.3; L.stackArea = { x0: A.x0 + hs, x1: A.x1 - hs, y0: A.y0 + hs, y1: A.y1 - hs }; }
   // sauce popup above the sauce tool
   const sc = L.toolCells[1].find(c => c.k === 'sauce');
   const pw = 5 * 128, ph = 190;
@@ -608,14 +614,191 @@ function drawChickenSliced(it, x, y, size, rot, alpha = 1) {
 
 
 // ---------------------------------------------------------------- stations: world coordinates (prep screen sits at x + LW)
+// ---------------------------------------------------------------- food stacks (the plate, and stacks built on the board)
+// A board stack is shaped like the plate ({ layers, strokes, ox, oy }) with stack: true, so all the plating code works on it:
+// withStack() points the plating code at it for a moment.
+function withStack(s, fn) { const keep = plate; plate = s; try { return fn(); } finally { plate = keep; } }
+function newStack(w) { const P = L.plate; return { layers: [], strokes: [], x: 0, alpha: 1, leaving: false, placed: true, stack: true, ox: (w.x - P.cx) / P.d, oy: (w.y - P.cy) / P.d }; }
+function stackFood(s) { return s.layers.filter(l => !l.garnish); }
+function isBaseLayer(l) { return !l.garnish && !l.cap && !!ING[l.k] && ING[l.k].type === 'base'; }
+function layerHit(s, w, l) { const c = withStack(s, () => plateToL(l.x, l.y)); return hyp(w.x - c.x, w.y - c.y) < Math.max(0.16, l.size * 0.45) * L.plate.d; }
+// the stack (a board stack, or the plate) under a point
+function stackAt(w) {
+  for (let i = boardStacks.length - 1; i >= 0; i--) { const s = boardStacks[i]; if (stackFood(s).some(l => layerHit(s, w, l))) return s; }
+  if (plate && plate.placed && !plate.leaving && !plate.lifted && inPlate(w)) return plate;
+  return null;
+}
+// what the Tongs or Flipper would pick up at a point on the Prep table: a piece of food in a stack, or the plate itself
+function pickAt(w) {
+  const list = [...boardStacks].reverse(); if (plate && plate.placed && !plate.leaving && !plate.lifted) list.push(plate);
+  for (const s of list) {
+    for (let i = s.layers.length - 1; i >= 0; i--) {
+      const l = s.layers[i]; if (l.garnish || !layerHit(s, w, l)) continue;
+      if (s === plate && isBaseLayer(l) && ING[l.k].dish === 'salad') return plate;   // grabbing the greens lifts the plate with the salad
+      return l;
+    }
+    if (s === plate && inPlate(w) && !stackFood(plate).length) return plate;   // an empty plate
+  }
+  return null;
+}
+function stackOf(l) { return boardStacks.find(s => s.layers.includes(l)) || (plate && plate.layers.includes(l) ? plate : null); }
+// lift food off a stack. The Flipper slides under and lifts the whole stack (with its sauce);
+// the Tongs pick the piece they grab and whatever sits on it (the bottom piece = the whole stack). Salad toppings come off one at a time.
+function liftFromStack(l, W, tool) {
+  const s = stackOf(l); if (!s) return;
+  const food = stackFood(s), salad = withStack(s, () => plateDish()) === 'salad';
+  if (salad && tool === 'flipper') { if (s === plate) liftPlate(W); return; }   // scooping a salad lifts the plate
+  let take;
+  if (isBaseLayer(l) || tool === 'flipper') take = food.slice();
+  else if (salad) take = [l];
+  else { const i = s.layers.indexOf(l); take = s.layers.slice(i).filter(x => !x.garnish && (x === l || hyp(x.x - l.x, x.y - l.y) < (x.size + l.size) * 0.5)); }
+  const whole = take.length === food.length;
+  const o = { st: 'stack', s, layers: s.layers.slice(), strokes: s.strokes.slice(), wasIn: boardStacks.includes(s),
+    pos: take.map(x => [x.x, x.y]), after: s.strokes.map(k => k.after), pts: whole ? s.strokes.map(k => k.pts.map(q => q.slice())) : null };
+  const strokes = whole ? s.strokes.slice() : [];
+  // the sauce comes too: its draw order is counted in the lifted layers
+  strokes.forEach(k => { k.after = s.layers.slice(0, k.after).filter(x => take.includes(x)).length; });
+  s.layers = s.layers.filter(x => !take.includes(x));
+  if (whole) s.strokes = []; else s.strokes.forEach(k => { k.after = Math.min(k.after, s.layers.length); });
+  if (s.stack && !s.layers.length) boardStacks = boardStacks.filter(x => x !== s);
+  const ax = l.x, ay = l.y;   // carried relative to the piece you grabbed
+  take.forEach(x => { x.x -= ax; x.y -= ay; });
+  strokes.forEach(k => k.pts.forEach(q => { q[0] -= ax; q[1] -= ay; }));
+  const sc = toScr(W);
+  held = { src: 'stack', stack: { layers: take, strokes }, origin: o, tool: true, x: sc.x, y: sc.y };
+  shapeCache = null; SFX.pop();
+}
+function restoreStack(h) {
+  const o = h.origin, st = h.stack;
+  st.layers.forEach((x, i) => { x.x = o.pos[i][0]; x.y = o.pos[i][1]; });
+  if (o.pts) st.strokes.forEach((k, i) => { k.pts = o.pts[i]; });
+  o.s.layers = o.layers; o.s.strokes = o.strokes; o.s.strokes.forEach((k, i) => { k.after = o.after[i]; });
+  if (o.wasIn && !boardStacks.includes(o.s)) boardStacks.push(o.s);
+  shapeCache = null;
+}
+function liftPlate(W) {
+  const sc = toScr(W);
+  held = { src: 'plate', plateHeld: true, origin: { ox: plate.ox, oy: plate.oy }, tool: true, x: sc.x, y: sc.y };
+  plate.lifted = true; SFX.pop();
+}
+// put a carried stack (or the carried plate) back where it came from
+function returnHeld() {
+  if (!held) return;
+  if (held.stack) restoreStack(held);
+  if (held.plateHeld && plate) { plate.ox = held.origin.ox; plate.oy = held.origin.oy; plate.lifted = false; }
+  held = null;
+}
+// put carried food onto a stack (the plate, or one on the board) at w
+function mergeStack(st, tgt, w) {
+  const hasBase = st.layers.some(isBaseLayer), tf = stackFood(tgt);
+  if (hasBase && tf.some(isBaseLayer)) { toast(tgt === plate ? 'There’s already food on this plate.' : 'There’s already food there.', 2); return false; }
+  if (!hasBase && !tf.length && tgt === plate) { toast('Put a bun or the greens on the plate first!', 2); return false; }
+  const pp = withStack(tgt, () => lToPlate(w));
+  let ox = pp.x, oy = pp.y;
+  if (hasBase && tgt === plate) { const r = hyp(ox, oy), k = r > 0.14 ? 0.14 / r : 1; ox *= k; oy *= k; }
+  const n0 = tgt.layers.length;
+  st.layers.forEach(l => { l.x += ox; l.y += oy; tgt.layers.push(l); });
+  st.layers.forEach(l => { if (l.on && !st.layers.includes(l.on)) l.on = withStack(tgt, () => baseNear({ x: l.x, y: l.y })) || l.on; });
+  st.strokes.forEach(k => { k.pts.forEach(q => { q[0] += ox; q[1] += oy; }); k.after += n0; tgt.strokes.push(k); });
+  shapeCache = null; SFX.squish();
+  if (tgt === plate && hasBase && order) { const d = withStack(tgt, () => plateDish()); if (d && d !== baseDish(order.dish) && !(order.dish === 'grilledcheese' && tgt.layers.some(l => l.k === 'gcheese'))) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2); }
+  return true;
+}
+// carried food that can sit on the grill or a Cooked spot on its own: one meat, one bun, or a cheese sandwich
+function stackToItem(st) {
+  const ls = st.layers;
+  if (ls.length === 1 && ls[0].item) return ls[0].item;
+  if (ls.length === 1 && BUN_TOAST[ls[0].k]) { const it = Object.assign(newMeat(BUN_TOAST[ls[0].k]), { rot: ls[0].rot || 0 }); it.sides[0] = ls[0].toast || 0; return it; }
+  const base = ls[0], last = ls[ls.length - 1], cap = ls.length > 1 && (last.cap || last.k === 'bun_top') ? last : null;
+  const mid = ls.slice(1, cap ? -1 : undefined);
+  if (base && base.k === 'bun_bottom' && mid.length && mid.every(l => l.k === 'cheese' || l.k === 'bacon') && mid.some(l => l.k === 'cheese')) {
+    const it = Object.assign(newMeat('gcheese'), { rot: base.rot || 0, built: !!cap, cheeseIn: true, bacon: mid.some(l => l.k === 'bacon') });
+    it.sides[0] = base.toast || 0; it.sides[1] = cap ? cap.toast || 0 : 0; it.down = 0; return it;
+  }
+  return null;
+}
+// a grill item turned back into stack layers on the board (a bun, or a sandwich still being built)
+function itemToStack(it, w) {
+  const pp = lToPlate(w);
+  if (MEAT[it.kind].bun) return placeToastBun(it, w);
+  if (it.kind === 'gcheese' && !it.built) {
+    if (stackFood(plate).length) { toast('There’s already food there.', 2); return false; }
+    plate.layers.push({ k: 'bun_bottom', img: 'bun_bottom', x: pp.x, y: pp.y, rot: 0, size: ING.bun_bottom.size, toast: it.sides[it.down] });
+    const b = plate.layers[plate.layers.length - 1];
+    if (it.cheeseIn) plate.layers.push({ k: 'cheese', img: 'top_cheese', x: pp.x, y: pp.y, rot: 0.35, size: ING.cheese.size, acc: 1, on: b });
+    if (it.bacon) plate.layers.push({ k: 'bacon', img: 'top_bacon', x: pp.x, y: pp.y, rot: -0.5, size: ING.bacon.size, acc: 1, on: b });
+    items = items.filter(i => i !== it); it.st = 'plate'; SFX.squish(); return true;
+  }
+  return false;
+}
+// drop carried food (a stack) somewhere
+function dropStack(h, w, sp, overShelf, overBin) {
+  const st = h.stack, back = () => restoreStack(h);
+  if (overBin) {
+    const bin = L.bins[screen]; st.layers.forEach(l => { if (l.item) items = items.filter(i => i !== l.item); });
+    SFX.fall(); binPop = 1; popText('Binned', bin.x, bin.y - 90, '#ffe0ec', 40); shapeCache = null; return;
+  }
+  if (overShelf) {
+    const it = stackToItem(st); if (!it) { toast('That won’t fit on a Cooked spot. Put it on the board or the plate.', 2.4); back(); return; }
+    const ck = L.shelfCells[screen].find(c => COOKED.includes(c.k) && inRect(sp, c));
+    if (!sendToShelf(it, false, ck ? COOKED.indexOf(ck.k) : null)) { back(); return; }
+    if (!items.includes(it)) items.push(it); return;
+  }
+  if (screen === 0) {
+    if (!inGrate(w)) { back(); return; }
+    if (lidT > 0.4) { toast('Open the lid first!', 1.6); back(); return; }
+    const it = stackToItem(st), q = lToGrill(w);
+    if (!it) { toast(st.layers.some(l => l.k === 'greens') ? 'Salad greens don’t go on the grill!' : 'That doesn’t go on the grill.', 2); back(); return; }
+    if (it.kind === 'egg') { if (!inSkillet(q) || panEggs().length) { toast(inSkillet(q) ? 'The pan is full!' : 'Eggs cook in the pan!', 1.8); back(); return; } if (!items.includes(it)) items.push(it); placeInPan(it); SFX.squish(); return; }
+    if (inSkillet(q)) { toast('The pan is just for eggs!', 1.8); back(); return; }
+    const d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
+    it.st = 'grill'; it.inPan = false; it.x = q.x * k; it.y = q.y * k; landOnGrill(it); if (!items.includes(it)) items.push(it); SFX.squish(); return;
+  }
+  const tgt = stackAt(w);
+  if (tgt) { if (!mergeStack(st, tgt, w)) back(); return; }
+  if (inPrep(w)) { const s = newStack(w); boardStacks.push(s); mergeStack(st, s, w); return; }
+  back();
+}
+function dropPlate(h, w, overBin) {
+  plate.lifted = false;
+  if (overBin) {
+    plate.layers.forEach(l => { if (l.item) items = items.filter(i => i !== l.item); });
+    plate = newPlate(); shapeCache = null; SFX.fall(); binPop = 1; toast('Plate cleared.', 1.5); return;
+  }
+  if (screen !== 1 || !inPrep(w)) { plate.ox = h.origin.ox; plate.oy = h.origin.oy; return; }
+  plate.ox = (w.x - L.plate.cx) / L.plate.d; plate.oy = (w.y - L.plate.cy) / L.plate.d; SFX.lid();
+}
+// draw a stack's food and sauce (no plate): s is the plate or a board stack
+function drawStackFood(s) {
+  withStack(s, () => {
+    const P = L.plate, drawStrokesAfter = n => s.strokes.forEach(k => { if (k.after === n) drawStroke(k); });
+    if (s.stack) { const b = s.layers.find(isBaseLayer) || s.layers[0]; if (b) { const c = plateToL(b.x, b.y); ctx.save(); ctx.fillStyle = 'rgba(60,20,30,0.18)'; ctx.beginPath(); ctx.ellipse(c.x + 6, c.y + 12, b.size * P.d * 0.46, b.size * P.d * (ING[b.k] && ING[b.k].vert ? 0.14 : 0.42), ING[b.k] && ING[b.k].vert ? Math.PI / 2 + b.rot : b.rot, 0, TAU); ctx.fill(); ctx.restore(); } }
+    drawStrokesAfter(0);
+    s.layers.forEach((l, i) => {
+      const c = plateToL(l.x, l.y);
+      if (l.item) drawMeat(l.item, c.x, c.y, l.size * P.d, l.rot);
+      else if (l.k === 'cheese' && l.melt) drawTinted(IMG.top_cheese, c.x, c.y, l.size * P.d, l.rot, '#ff9d00', l.melt * 0.25);
+      else if (l.toast != null) { const [col, a] = toastTint(l.toast); drawTinted(IMG[l.img], c.x, c.y, l.size * P.d, l.rot, col, a); }
+      else drawImg(IMG[l.img], c.x, c.y, l.size * P.d, l.rot);
+      drawStrokesAfter(i + 1);
+    });
+  });
+}
+function drawHeldStack() {
+  if (!held || !held.stack) return;
+  const w = toWorld({ x: held.x, y: held.y }), P = L.plate;
+  const t = { layers: held.stack.layers, strokes: held.stack.strokes, placed: true, stack: true, free: true, ox: (w.x - P.cx) / P.d, oy: (w.y - P.cy) / P.d };
+  ctx.save(); ctx.translate(-camX(), 0); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12; drawStackFood(t); ctx.restore();
+}
 function grillToL(x, y) { const g = L.grill; return { x: g.cx + x * g.R, y: g.cy + y * g.R }; }
 function lToGrill(p) { const g = L.grill; return { x: (p.x - g.cx) / g.R, y: (p.y - g.cy) / g.R }; }
-function plateCenter() { const p = L.plate, o = plate || { ox: 0, oy: 0 }; return { x: clamp(p.cx + o.ox * p.d, L.plateArea.x0, L.plateArea.x1), y: clamp(p.cy + o.oy * p.d, L.plateArea.y0, L.plateArea.y1) }; }
+function plateCenter() { const p = L.plate, o = plate || { ox: 0, oy: 0 }, x = p.cx + o.ox * p.d, y = p.cy + o.oy * p.d; if (o.free) return { x, y }; const A = o.stack ? L.stackArea : L.plateArea; return { x: clamp(x, A.x0, A.x1), y: clamp(y, A.y0, A.y1) }; }
 function plateToL(x, y) { const c = plateCenter(), d = L.plate.d; return { x: c.x + x * d, y: c.y + y * d }; }
 function lToPlate(q) { const c = plateCenter(), d = L.plate.d; return { x: (q.x - c.x) / d, y: (q.y - c.y) / d }; }
 function inGrate(w) { const q = lToGrill(w); return hyp(q.x, q.y) < 0.95; }
 function inPlate(w) { if (!plate || !plate.placed) return false; const q = lToPlate(w); return hyp(q.x, q.y) < 0.5; }
-function onBoardArea(w) { const a = L.plateArea, r = L.plate.d * 0.5; return w.x > a.x0 - r && w.x < a.x1 + r && w.y > a.y0 - r && w.y < a.y1 + r; }
+function inPrep(w) { const a = L.prepArea; return w.x > a.x0 && w.x < a.x1 && w.y > a.y0 && w.y < a.y1; }
+function onBoardArea(w) { return inPrep(w); }
 function grillItemAt(w) {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]; if (it.st !== 'grill') continue;
@@ -631,7 +814,7 @@ function grillItemAt(w) {
 function boardItem() { return items.find(i => i.st === 'board') || null; }
 function boardPos(it) { const a = L.boardArea, d = L.plate.d; return { x: clamp(L.plate.cx + it.bx * d, a.x0, a.x1), y: clamp(L.plate.cy + it.by * d, a.y0, a.y1) }; }
 function boardItemAt(w) { const it = boardItem(); if (!it) return null; const c = boardPos(it); return hyp(w.x - c.x, w.y - c.y) < L.cutSize * 0.5 ? it : null; }
-function onBoard(w) { const a = L.boardArea, m = L.cutSize * 0.45; return w.x > a.x0 - m && w.x < a.x1 + m && w.y > a.y0 - m && w.y < a.y1 + m; }
+function onBoard(w) { return inPrep(w); }
 function shelfItem(i) { return items.find(it => it.st === 'shelf' && it.slot === i) || null; }
 function cookedCellItem(k) { return shelfItem(COOKED.indexOf(k)); }
 function drawDonenessPips(it, x, y) {
@@ -998,7 +1181,7 @@ function heldOffset() { return pointer.type === 'mouse' ? 0 : -60; }
 const inCircle = (p, c) => hyp(p.x - c.x, p.y - c.y) < c.r;
 const settled = () => Math.abs(camT - screen) < 0.02 && pan === 0;
 
-function wandItemAt(w) { return screen === 0 ? (lidT < 0.4 && inGrate(w) ? grillItemAt(w) : null) : boardItemAt(w); }
+function wandItemAt(w) { return screen === 0 ? (lidT < 0.4 && inGrate(w) ? grillItemAt(w) : null) : boardItemAt(w) || pickAt(w); }
 function grabWithTool(it, t) {
   held = { src: it.st, item: it, origin: { st: it.st, x: it.x, y: it.y, bx: it.bx, by: it.by, slot: it.slot }, x: t.x, y: t.y, tool: true };
   it.st = 'held'; SFX.pop();
@@ -1009,6 +1192,7 @@ function foodHalf(it) { const m = MEAT[it.kind], R = L.grill.R; return m.vert ? 
 function wandGrab(g) {
   const it = g.dwellItem, W = wandAt(screen), tool = curTool(); g.dwellItem = null; g.dwell = 0;
   if (!it || held) return;   // anything can be picked up, even a sandwich that's still being built
+  if (screen === 1 && !it.kind) { if (it === plate) liftPlate(W); else liftFromStack(it, W, tool); if (tool === 'tongs') tongsClosed = true; return; }   // food on the board or plate, or the plate itself
   if (tool === 'tongs' && it.st === 'grill') {
     const c = grillToL(it.x, it.y), ox = W.x - c.x, oy = W.y - c.y, r = hyp(ox, oy);
     if (r > foodHalf(it) * 0.4) {     // grabbed by one end: drag it, pivoting around the other end
@@ -1042,7 +1226,7 @@ function knifeStroke(g, W) {
 
 // ---- rotating food: two-finger twist or the scroll wheel
 function rotTargetAt(w) {
-  if (held) return held.item ? { get: () => held.item.rot, set: v => { held.item.rot = v; } } : { get: () => held.rot, set: v => { held.rot = v; } };
+  if (held) return held.stack || held.plateHeld ? null : held.item ? { get: () => held.item.rot, set: v => { held.item.rot = v; } } : { get: () => held.rot, set: v => { held.rot = v; } };
   if (screen === 0 && lidT < 0.4) { const it = grillItemAt(w); if (it) return { get: () => it.rot, set: v => { it.rot = v; } }; }
   if (screen === 1 && plate && plate.placed) {
     const d = L.plate.d;
@@ -1117,7 +1301,7 @@ function onDown(e, p) {
   }
   if (!settled()) { gesture.kind = 'maybePan'; return; }
   const fw = toWorld(p);
-  if (tool === 'sauce') { if (inPlate(fw)) { startStroke(fw); return; } gesture.kind = 'maybePan'; return; }
+  if (tool === 'sauce') { const ss = stackAt(fw); if (ss && stackFood(ss).length) { gesture.strokeStack = ss; withStack(ss, () => startStroke(fw)); return; } gesture.kind = 'maybePan'; return; }   // sauce on the plate or on a stack on the board
   if (wandHit(fw, screen)) {
     if (wandFloat && wandFloat.s === screen) wandFloat = null;   // caught it mid-float
     const wasPressing = screen === 0 ? pressTarget : null; if (screen === 0) pressTarget = null;
@@ -1154,7 +1338,7 @@ function onMove(e, p) {
     const c = clampSkillet(n), dx = c.x - skillet.x, dy = c.y - skillet.y;
     panEggs().forEach(e => { e.x += dx; e.y += dy; }); skillet.x = c.x; skillet.y = c.y; return;
   }
-  if (g.kind === 'stroke') { g.acted = true; addStrokePoint(toWorld(p)); return; }
+  if (g.kind === 'stroke') { g.acted = true; withStack(g.strokeStack || plate, () => addStrokePoint(toWorld(p))); return; }
   if (g.kind !== 'wand' || g.flicked) return;
   const tool = curTool(), fw = toWorld(p), W = wandAt(screen), prev = { x: W.x, y: W.y };
   const h0 = g.hist[0], vy = (p.y - h0.y) / Math.max(0.016, time - h0.t);
@@ -1249,7 +1433,7 @@ function onUp(e, p) {
       if (screen === 0) pressTarget = null;   // pressing only lasts while you hold the Flipper
       break;
     }
-    case 'stroke': endStroke(); break;
+    case 'stroke': if (!g.strokeStack || g.strokeStack === plate) endStroke(); else { squeeze(false); shapeCache = null; } break;
     case 'pan': {
       const v = (p.x - g.start.x) / Math.max(0.05, dt);
       const cur = camX() / LW; pan = 0; camT = cur;
@@ -1311,6 +1495,8 @@ function dropHeld(g, tap, dt) {
   const overShelf = inRect(sp, L.shelf) || inRect(sp, L.tools) || (!h.tool && (inRect(pointer, L.shelf) || inRect(pointer, L.tools)));
   const overTab = L.tabs.find(t => inRect(sp, t) || (!h.tool && inRect(pointer, t)));
   const bin = L.bins[screen], overBin = hyp(w.x - bin.x, w.y - bin.y) < bin.r * 1.25;
+  if (h.stack) { if (tap) { restoreStack(h); return; } dropStack(h, w, sp, overShelf || !!overTab, overBin); return; }
+  if (h.plateHeld) { dropPlate(h, w, overBin); return; }
   if (overBin) {
     if (h.item && h.src !== 'shelf') {
       const it = h.item; items = items.filter(i => i !== it);
@@ -1332,10 +1518,11 @@ function dropHeld(g, tap, dt) {
       if (!sendToShelf(it, h.origin.st === 'grill', ck ? COOKED.indexOf(ck.k) : null)) back(); return;
     }
     if (screen === 1) {
-      if (inPlate(w)) { if (placeMeatOnPlate(it, w)) return; back(); return; }
-      if (onBoard(w)) {
-        if (it.kind !== 'chicken' && it.kind !== 'gcheese') { toast('Only the chicken needs the cutting board \u2014 put it straight on the plate!', 2.4); back(); return; }
-        if (!sendToBoard(it, w)) back(); else if (it.kind === 'chicken' && !it.sliced) toast('Pick the Knife and swipe down across the chicken to slice it.', 3); return;
+      if (stackAt(w)) { if (placeMeatOnPlate(it, w)) return; back(); return; }
+      if (inPrep(w)) {
+        if (it.kind === 'chicken' || (it.kind === 'gcheese' && it.built)) { if (!sendToBoard(it, w)) back(); else if (it.kind === 'chicken' && !it.sliced) toast('Pick the Knife and swipe down across the chicken to slice it.', 3); return; }
+        if (placeMeatOnPlate(it, w)) return;
+        toast('Put a bun down first, then the ' + MEAT[it.kind].name.toLowerCase() + ' on it.', 2.2); back(); return;
       }
       back(); return;
     }
@@ -1350,15 +1537,21 @@ function dropHeld(g, tap, dt) {
   }
   dropIngredient(h, w, overShelf, overTab);
 }
+// a toasting bottom bun becomes a grilled cheese being built (it keeps its spot and its toast, side down)
+function bunToSandwich(it) {
+  const sw = Object.assign(newMeat('gcheese'), { x: it.x, y: it.y, rot: it.rot, st: it.st, slot: it.slot, built: false, cheeseIn: false, bacon: false, landed: it.landed });
+  sw.sides[0] = it.sides[0]; sw.down = 0;
+  items = items.map(i => i === it ? sw : i); return sw;
+}
 // one step of building a grilled cheese (on the board or on the grill): cheese, bacon if wanted, then the second bottom bun
 function addToSandwich(sw, h, w, payIf) {
-  const onGrill = sw.st === 'grill', c = onGrill ? grillToL(sw.x, sw.y) : boardPos(sw);
+  const onGrill = sw.st === 'grill', c = onGrill ? grillToL(sw.x, sw.y) : sw.st === 'board' ? boardPos(sw) : w;
   if (h.k === 'cheese') { if (sw.cheeseIn) { toast('It already has cheese!', 1.6); return; } sw.cheeseIn = true; payIf('cheese', w.x, w.y); SFX.squish(); return; }
   if (h.k === 'bacon') { if (sw.bacon) { toast('It already has bacon!', 1.6); return; } sw.bacon = true; payIf('bacon', w.x, w.y); SFX.squish(); return; }
   if (h.k === 'bun_bottom') {
     if (!sw.cheeseIn) { toast('Cheese goes in the middle first!', 1.8); return; }
     sw.built = true; payIf('bun_bottom', w.x, w.y); SFX.pop(); popText('Sandwich!', c.x, c.y - 80);
-    toast(onGrill ? 'Grill both sides: scoop it up with the Flipper, flick up and let go to flip!' : 'Now grill it: use the Tongs to put it on a Cooked spot, then onto the grill. Toast both sides!', 3.4); return;
+    toast(onGrill ? 'Grill both sides: scoop it up with the Flipper, flick up and let go to flip!' : 'Now grill it: drag it onto the grill and toast both sides!', 3.4); return;
   }
   toast('Grilled cheese: bottom bun, cheese' + (order.bacon ? ', bacon' : '') + ', then another bottom bun.', 2.2);
 }
@@ -1404,6 +1597,11 @@ function dropIngredient(h, w, overShelf, overTab) {
     if (!overShelf) toast('Raw food goes on the grill!', 1.6);
     return;
   }
+  // ---- on a Cooked spot: cheese on a toasting bottom bun, or the next layer of a grilled cheese being built
+  { const cc = h.x != null && (h.k === 'cheese' || h.k === 'bacon' || h.k === 'bun_bottom') ? L.shelfCells[screen].find(c => COOKED.includes(c.k) && inRect(sp, c)) : null;
+    let ci = cc ? cookedCellItem(cc.k) : null;
+    if (ci && ci.kind === 'tbun_bottom' && h.k === 'cheese') ci = bunToSandwich(ci);
+    if (ci && ci.kind === 'gcheese' && !ci.built) { addToSandwich(ci, h, w, payIf); return; } }
   // ---- a bun dropped on a Cooked spot (either shelf) waits there to be toasted on the grill
   const ckCell = BUN_TOAST[h.k] ? L.shelfCells[screen].find(c => COOKED.includes(c.k) && inRect(sp, c)) : null;
   if (ckCell) {
@@ -1422,12 +1620,7 @@ function dropIngredient(h, w, overShelf, overTab) {
     // a grilled cheese being built on the grill: cheese, bacon (if wanted), then the second bottom bun
     if (it && it.kind === 'gcheese' && !it.built) { addToSandwich(it, h, w, payIf); return; }
     // cheese on a toasting bottom bun on a grilled cheese order starts the grilled cheese right there
-    if (it && it.kind === 'tbun_bottom' && h.k === 'cheese' && order.dish === 'grilledcheese') {
-      const sw = Object.assign(newMeat('gcheese'), { x: it.x, y: it.y, rot: it.rot, st: 'grill', built: false, cheeseIn: false, bacon: false, landed: it.landed });
-      sw.sides[0] = it.sides[0]; sw.down = 0;   // the bun's toasting side stays down
-      items = items.map(i => i === it ? sw : i);
-      addToSandwich(sw, h, w, payIf); return;
-    }
+    if (it && it.kind === 'tbun_bottom' && h.k === 'cheese') { addToSandwich(bunToSandwich(it), h, w, payIf); return; }
     if (h.k === 'cheese') {
       if (it && it.kind === 'patty' && !it.cheese) {
         const c = grillToL(it.x, it.y), sz = MEAT.patty.grill * L.grill.R;
@@ -1439,7 +1632,7 @@ function dropIngredient(h, w, overShelf, overTab) {
         if (!lidOn) toast('Put the lid on to melt the cheese!', 2.2);
         return;
       }
-      toast(order.dish === 'grilledcheese' ? 'Cheese goes on a patty, or on a bottom bun on the grill for a grilled cheese.' : 'Cheese goes on a patty on the grill.', 2.2); return;
+      toast('Cheese goes on a patty, or on a bottom bun for a grilled cheese.', 2.2); return;
     }
     if (BUN_TOAST[h.k]) {   // a bun carried over from the Prep shelf goes straight on the grill
       const q = lToGrill(w);
@@ -1447,40 +1640,49 @@ function dropIngredient(h, w, overShelf, overTab) {
       const d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
       const b = Object.assign(newMeat(BUN_TOAST[h.k]), { st: 'grill', x: q.x * k, y: q.y * k, rot: h.rot || 0 });
       landOnGrill(b); items.push(b); payIf(h.k, w.x, w.y); SFX.squish();
-      if (h.k === 'bun_bottom' && order.dish === 'grilledcheese' && !tipsSeen.gcGrill) { tipsSeen.gcGrill = 1; toast('Drop cheese on the bun to build the grilled cheese right here!', 3); }
+      if (h.k === 'bun_bottom' && !tipsSeen.gcGrill) { tipsSeen.gcGrill = 1; toast('Toasting! Drop cheese on a bottom bun to build a grilled cheese right here.', 3); }
       return;
     }
     toast(ing.name + ' goes on the plate (Prep table).', 1.8); return;
   }
-  // ---- grilled cheese: built on the cutting board (bottom bun, cheese, bacon if wanted, bottom bun), then grilled
-  const sw = boardItem(), offPlate = onBoard(w) && !inPlate(w);
-  if (sw && sw.kind === 'gcheese' && !sw.built && (boardItemAt(w) || offPlate)) { addToSandwich(sw, h, w, payIf); return; }
-  if (h.k === 'bun_bottom' && order.dish === 'grilledcheese' && !sw && offPlate) {
-    const it = Object.assign(newMeat('gcheese'), { rot: 0, built: false, cheeseIn: false, bacon: false });
-    if (!sendToBoard(it, w)) return;
-    items.push(it); payIf('bun_bottom', w.x, w.y);
-    toast('Build the grilled cheese here: cheese next' + (order.bacon ? ', then bacon' : '') + ', then another bottom bun.', 3); return;
-  }
-  // ---- the plate itself
+  // ---- the plate itself: set it down anywhere on the board (an empty plate can be moved)
   if (ing.type === 'plate') {
-    if (plate.placed && plate.layers.length) { toast('There\u2019s already a plate with food on it!', 2); return; }
-    if (!onBoardArea(w)) { toast('Set the plate down on the cutting board!', 1.8); return; }
-    const a = L.plateArea, cx = clamp(w.x, a.x0, a.x1), cy = clamp(w.y, a.y0, a.y1);
-    plate.placed = true; plate.ox = (cx - L.plate.cx) / L.plate.d; plate.oy = (cy - L.plate.cy) / L.plate.d;
-    SFX.lid(); popText('Plate ready!', cx, cy - L.plate.d * 0.4, '#fff6c8', 44);
-    if (!order.plateHint) { order.plateHint = true; toast(order.dish === 'grilledcheese' ? 'Build the grilled cheese on the board beside the plate, grill it, then put it on the plate!' : 'Now build the ' + dishTitle(order).toLowerCase() + ' on the plate!', 2.6); }
+    if (plate.placed && stackFood(plate).length) { toast('There\u2019s already a plate with food on it!', 2); return; }
+    if (!inPrep(w)) { toast('Set the plate down on the cutting board!', 1.8); return; }
+    plate.placed = true; plate.ox = (w.x - L.plate.cx) / L.plate.d; plate.oy = (w.y - L.plate.cy) / L.plate.d;
+    const c = plateCenter(); SFX.lid(); popText('Plate ready!', c.x, c.y - L.plate.d * 0.4, '#fff6c8', 44);
+    if (!order.plateHint) { order.plateHint = true; toast(order.dish === 'grilledcheese' ? 'Build the grilled cheese on the board or the grill, grill it, then put it on the plate!' : 'Build the ' + dishTitle(order).toLowerCase() + ' on the plate, or on the board and carry it over!', 3); }
     return;
   }
-  if (!plate.placed) { toast('Put a plate on the board first (it\u2019s on the shelf)!', 2.4); return; }
+  // ---- food: onto the stack under it (the plate, or one on the board); a bun on a free spot starts a new stack on the board
+  const tgt = stackAt(w);
+  if (!tgt) {
+    if (!inPrep(w)) return;   // off the board: cancelled, nothing paid
+    if (BUN_TOAST[h.k]) {
+      const s = newStack(w); boardStacks.push(s); withStack(s, () => dropOnStack(h, w, payIf));
+      if (!s.layers.length) boardStacks = boardStacks.filter(x => x !== s);
+      else if (!tipsSeen.boardStack) { tipsSeen.boardStack = 1; toast('Build it right here on the board! The Flipper scoops up the whole stack; the Tongs pick up one piece.', 3.4); }
+      return;
+    }
+    if (ing.type === 'base') toast(plate.placed ? 'Salad greens go on the plate!' : 'Put a plate down for the salad first (it\u2019s on the shelf)!', 2.2);
+    else toast('Missed! Drop it on the food.', 1.6);
+    return;
+  }
+  withStack(tgt, () => dropOnStack(h, w, payIf));
+}
+// an ingredient dropped onto a stack: the plate, or a stack on the board (plate points at it)
+function dropOnStack(h, w, payIf) {
+  const ing = ING[h.k];
   const pp = lToPlate(w);
   // an egg sandwich's second bottom bun is its lid
-  const asCap = h.k === 'bun_bottom' && order.dish === 'eggsandwich' && plateBases().some(b => b.k === 'bun_bottom');
+  const asCap = h.k === 'bun_bottom' && plateBases().some(b => b.k === 'bun_bottom');
   const isCap = h.k === 'bun_top' || asCap;
   // ---- bases (they sit on top of any garnish already on the plate)
   if (ing.type === 'base' && !asCap) {
     if (!inPlate(w)) { toast('Put it on the plate!', 1.5); return; }
+    if (plate.stack && ing.dish === 'salad') { toast('Salad greens go on the plate!', 2); return; }
     const bases = plateBases(), dish = ing.dish, maxB = dish === 'hotdog' && order.dish === 'hotdog' ? order.n || 1 : 1;
-    if (bases.length && (ING[bases[0].k].dish !== dish || bases.length >= maxB)) { toast('There’s already food on this plate. Use Clear to start over.', 2.4); return; }
+    if (bases.length && (ING[bases[0].k].dish !== dish || bases.length >= maxB)) { toast(plate.stack ? 'There\u2019s already food there.' : 'There\u2019s already food on this plate. Lift it off with the Tongs, or use Clear.', 2.4); return; }
     let size = ing.size, x, y;
     if (dish === 'hotdog' && maxB > 1) {
       size = ing.size * 0.8; x = clamp(pp.x, -0.06, 0.06);
@@ -1488,19 +1690,21 @@ function dropIngredient(h, w, overShelf, overTab) {
     } else { const r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1; x = pp.x * k; y = pp.y * k; }
     plate.layers.push({ k: h.k, img: h.img, x, y, rot: ing.vert ? Math.PI / 2 + h.rot : h.rot, size });
     shapeCache = null; payIf(h.k, w.x, w.y); SFX.pop();
-    if (dish !== baseDish(order.dish)) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2);
+    if (dish !== baseDish(order.dish) && !plate.stack) toast('Hmm, the order is a ' + dishTitle(order).toLowerCase() + '…', 2.2);
     else if (dish === 'hotdog' && maxB > 1 && bases.length === 0) toast('This order needs 2 hot dogs: add the second bun too!', 2.4);
     return;
   }
-  // ---- toppings & top bun: anywhere off the food = lost
+  // ---- a lone top bun starts its own stack on the board
   const sz = ing.size;
+  if (plate.stack && !stackFood(plate).length) { plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: sz, acc: 1 }); payIf(h.k, w.x, w.y); SFX.pop(); return; }
+  // ---- toppings & top bun: dropped off the food = missed (not used, not charged)
   // dropped with its centre on the food = a topping (scored on accuracy); on the plate but off the food = a garnish
   const onFood = hyp(pp.x, pp.y) < 0.7 && placeAccuracy(pp, 0.02) >= 0;
   const acc = onFood ? Math.max(0.05, placeAccuracy(pp, sz)) : -1;
   if (h.k === 'bun_top' && plateDish() !== 'burger') { toast('Top buns are for burgers!', 1.8); return; }
   if (acc < 0) {
     if (isCap) { toast('Missed! Try again.', 1.6); return; }
-    if (!inPlate(w)) { toast('Missed the plate! Try again.', 1.6); SFX.click(); return; }   // nothing is lost or paid for
+    if (!inPlate(w) || plate.stack) { toast(plate.stack ? 'Missed! Drop it on the food.' : 'Missed the plate! Try again.', 1.6); SFX.click(); return; }   // nothing is lost or paid for
     payIf(h.k, w.x, w.y);
     {
       plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: Math.min(sz * 0.75, 0.24), garnish: true });
@@ -1521,7 +1725,17 @@ function placeToastBun(it, w) {
   if (plate.layers.length > before) { plate.layers[plate.layers.length - 1].toast = it.sides[0]; items = items.filter(i => i !== it); it.st = 'plate'; return true; }
   return false;
 }
+// cooked food (or a toasted bun) dropped on the Prep table: onto the stack under it, or a new stack on the board
 function placeMeatOnPlate(it, w) {
+  const tgt = stackAt(w);
+  if (tgt) return withStack(tgt, () => placeMeatOnStack(it, w));
+  if (!inPrep(w) || !(MEAT[it.kind].bun || (it.kind === 'gcheese' && !it.built))) return false;
+  const s = newStack(w); boardStacks.push(s);
+  const ok = withStack(s, () => itemToStack(it, w));
+  if (!ok || !s.layers.length) boardStacks = boardStacks.filter(x => x !== s);
+  return ok;
+}
+function placeMeatOnStack(it, w) {
   if (!plate.placed) { toast('Put a plate on the board first!', 2); return false; }
   if (MEAT[it.kind].bun) return placeToastBun(it, w);
   if (it.kind === 'egg') {
@@ -1538,8 +1752,8 @@ function placeMeatOnPlate(it, w) {
     return true;
   }
   if (it.kind === 'gcheese') {   // the grilled cheese is the whole dish: it sits right on the plate
-    if (!it.built) { toast('Finish the sandwich first: cheese' + (order.bacon ? ', bacon' : '') + ', then another bottom bun on top.', 2.4); return false; }
-    if (plateBases().length) { toast('There\u2019s already food on this plate. Use Clear to start over.', 2.4); return false; }
+    if (!it.built) return itemToStack(it, w);   // still being built: it comes apart into its layers (bun, cheese, bacon)
+    if (plateBases().length) { toast(plate.stack ? 'There\u2019s already food there.' : 'There\u2019s already food on this plate. Lift it off with the Tongs, or use Clear.', 2.4); return false; }
     const pp = lToPlate(w), r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1;
     items = items.filter(i => i !== it); it.st = 'plate';
     plate.layers.push({ k: 'gcheese', item: it, x: pp.x * k, y: pp.y * k, rot: it.rot, size: MEAT.gcheese.plate, acc: 1 });
@@ -1782,16 +1996,17 @@ function snapshot(extra) {
   // food being carried goes back where it came from; a loose ingredient in hand is simply let go (it isn't paid for until dropped)
   const its = items.map(it => it.st === 'held' ? { ...it, st: 'grill', anim: null } : { ...it, anim: null });
   const marks = grimeMarks.map(m => { const { lumps, ...r } = m; return r; });
-  return { v: SAVE_V, at: Date.now(), money, score, lives, runOrders, orderNo, lastDishes, lastFail, seasonIdx, items: its, plate: plate && { ...plate, leaving: false, alpha: 1, x: 0 },
+  return { v: SAVE_V, at: Date.now(), money, score, lives, runOrders, orderNo, lastDishes, lastFail, seasonIdx, items: its, plate: plate && { ...plate, leaving: false, alpha: 1, x: 0, lifted: false }, boardStacks,
     order, lost: [...lostSet], grime, grimeMarks: marks, skillet, lidOn, time, screen, sauceSel, nextId, wandPos, tipsSeen, seenPrepHint, ...extra };
 }
-function saveRun(extra) { if (scene === 'play') { store.set('run', snapshot(extra)); saveFlag = null; } }
+function saveRun(extra) { if (scene === 'play' && !(held && (held.stack || held.plateHeld))) {   // (skipped for the moment a stack or plate is in hand)
+  store.set('run', snapshot(extra)); saveFlag = null; } }
 function continueRun() {
   const r = store.get('run', null);
   if (!r || r.v !== SAVE_V) { clearSave(); newRun(); return; }
   try {
     money = r.money; score = r.score; lives = r.lives; runOrders = r.runOrders; orderNo = r.orderNo; lastDishes = r.lastDishes || []; lastFail = r.lastFail || '';
-    seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); order = r.order; lostSet = new Set();   // toppings are never locked out any more
+    seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); boardStacks = r.boardStacks || []; order = r.order; lostSet = new Set();   // toppings are never locked out any more
     grime = r.grime || 0; grimeMarks = r.grimeMarks || []; skillet = r.skillet || null; lidOn = !!r.lidOn; lidT = lidOn ? 1 : 0; time = r.time || 0;
     screen = r.screen || 0; camT = screen; sauceSel = r.sauceSel || sauceSel; nextId = Math.max(nextId, r.nextId || 1);
     wandPos = r.wandPos || [null, null]; tipsSeen = r.tipsSeen || tipsSeen; seenPrepHint = !!r.seenPrepHint;
@@ -1813,13 +2028,13 @@ function finishSavedRun() {
 }
 function saveAndQuit() {
   if (scene !== 'play') return;
-  saveRun(); held = null; gesture = null; paused = false; scene = 'title'; titleConfirm = false; girl.face = 'neutral'; girl.until = 0;
+  returnHeld(); saveRun(); held = null; gesture = null; paused = false; scene = 'title'; titleConfirm = false; girl.face = 'neutral'; girl.until = 0;
   if (musicOn) { musicMode = wantTrack(); playMusic(); }
 }
 // ---------------------------------------------------------------- run start / game over
 function newRun() {
   money = START_MONEY; score = 0; lives = 3; runOrders = 0; orderNo = 0; lastDishes = []; lastFail = '';
-  items = []; grime = 0; grimeMarks = []; skillet = null; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null;
+  items = []; boardStacks = []; grime = 0; grimeMarks = []; skillet = null; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null;
   scene = 'play'; newOrder();
 }
 let over = null;
@@ -2275,11 +2490,28 @@ function drawPrep() {
   const b = L.board;
   ctx.save(); ctx.shadowColor = 'rgba(60,20,30,0.35)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 12;
   drawImg(IMG.board, b.cx, b.cy, b.h, b.rot); ctx.restore();
-  drawPlate();
+  if (!(plate && plate.lifted)) drawPlate();
+  boardStacks.forEach(st => { drawStackFood(st); drawGuide(st); });
   const it = boardItem();
   if (it) { const c = boardPos(it); drawMeat(it, c.x, c.y, L.cutSize, 0); }
+  if (plate && plate.lifted && held && held.plateHeld) {   // the plate being carried follows the wand, on top
+    const w = toWorld({ x: held.x, y: held.y }); plate.ox = (w.x - L.plate.cx) / L.plate.d; plate.oy = (w.y - L.plate.cy) / L.plate.d;
+    plate.free = true; drawPlate(); plate.free = false;
+  }
 }
 
+// the dotted sauce guide on a stack (the plate, or one on the board)
+function drawGuide(st) {
+  if (!(scene === 'play' && curTool() === 'sauce' && screen === 1 && order)) return;
+  withStack(st, () => {
+    if (!plateBase() || plate.leaving) return;
+    const req = order.sauces.find(r => r.sauce === sauceSel); if (!req) return;
+    const g = guideFor(req), cov = plate.stack ? 0 : shapeCache ? shapeCache[order.sauces.indexOf(req)] : 0;
+    ctx.save(); ctx.globalAlpha = 0.85 - cov * 0.4;
+    g.forEach(poly => { for (let i = 0; i < poly.length; i += 2) { const p = plateToL(...poly[i]); ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = SAUCES[req.sauce].dark; ctx.stroke(); } });
+    ctx.restore();
+  });
+}
 function drawPlate() {
   const P = L.plate; if (!plate) return;
   if (!plate.placed) {
@@ -2294,25 +2526,8 @@ function drawPlate() {
   ctx.save(); ctx.globalAlpha = plate.alpha; ctx.translate(plate.x * 400, 0);
   ctx.save(); ctx.fillStyle = 'rgba(60,20,30,0.25)'; ctx.beginPath(); ctx.ellipse(PC.x + 8, PC.y + 16, P.d * 0.5, P.d * 0.48, 0, 0, TAU); ctx.fill(); ctx.restore();
   drawImg(IMG.plate, PC.x, PC.y, P.d);
-  const drawStrokesAfter = n => plate.strokes.forEach(s => { if (s.after === n) drawStroke(s); });
-  drawStrokesAfter(0);
-  plate.layers.forEach((l, i) => {
-    const c = plateToL(l.x, l.y);
-    if (l.item) drawMeat(l.item, c.x, c.y, l.size * P.d, l.rot);
-    else if (l.k === 'cheese' && l.melt) drawTinted(IMG.top_cheese, c.x, c.y, l.size * P.d, l.rot, '#ff9d00', l.melt * 0.25);
-    else if (l.toast != null) { const [col, a] = toastTint(l.toast); drawTinted(IMG[l.img], c.x, c.y, l.size * P.d, l.rot, col, a); }
-    else drawImg(IMG[l.img], c.x, c.y, l.size * P.d, l.rot);
-    drawStrokesAfter(i + 1);
-  });
-  if (scene === 'play' && curTool() === 'sauce' && screen === 1 && order && plateBase() && !plate.leaving) {
-    const req = order.sauces.find(r => r.sauce === sauceSel);
-    if (req) {
-      const g = guideFor(req), cov = shapeCache ? shapeCache[order.sauces.indexOf(req)] : 0;
-      ctx.save(); ctx.globalAlpha = 0.85 - cov * 0.4;
-      g.forEach(poly => { for (let i = 0; i < poly.length; i += 2) { const p = plateToL(...poly[i]); ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = SAUCES[req.sauce].dark; ctx.stroke(); } });
-      ctx.restore();
-    }
-  }
+  drawStackFood(plate);
+  drawGuide(plate);
   ctx.restore();
 }
 
@@ -2522,7 +2737,8 @@ function drawParticles(filter) {
 }
 
 function drawHeld() {
-  if (!held) return;
+  if (!held || held.plateHeld) return;
+  if (held.stack) { drawHeldStack(); return; }
   if (held.item && held.src === 'shelf' && held.item.kind === 'egg') {   // a fresh egg is carried whole, in its shell, until it's cracked into the pan
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12;
     drawImg(IMG.egg, held.x, held.y, MEAT.egg.grill * L.grill.R * 0.55, -0.25); ctx.restore(); return;
@@ -2738,6 +2954,7 @@ loadAssets(() => {
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
+    stacks: () => boardStacks.map(st => ({ layers: st.layers.map(l => l.k + (l.cap ? '(cap)' : '') + (l.garnish ? '(g)' : '')), strokes: st.strokes.length, c: withStack(st, () => plateCenter()) })), plateC: () => plateCenter(), stackLayerPos: (si, li) => { const st = si < 0 ? plate : boardStacks[si]; return withStack(st, () => { const l = st.layers[li]; return plateToL(l.x, l.y); }); },
     newOrder, goScreen, setLives(n) { lives = n; }, setMoney(n) { money = n; }, wand: s => { const g = wandGeom(s); return { tip: { ...g.tip }, end: { ...g.end }, cam: camX() }; }, toScr, scr: () => ({ S, OX, OY }), get scene() { return scene; }, boardPos: () => { const it = boardItem(); return it ? boardPos(it) : null; }, placePlate() { plate.placed = true; plate.ox = 0; plate.oy = 0; }, setOrder(o) { Object.assign(order, o); shapeCache = null; }, closeSummary,
     bins: () => L.bins, music: () => Object.keys(musicBufs), track: () => musicPlaying, rate: () => musicSrc ? +musicSrc.playbackRate.value.toFixed(3) : 0, toScreen: (x, y) => ({ x: OX + (x - camX()) * S, y: OY + y * S }),
     guide: () => { const r = order.sauces.find(q => q.sauce === sauceSel); if (!r) return null; return guideFor(r).map(poly => poly.map(([x, y]) => { const p = plateToL(x, y); return [OX + (p.x - camX()) * S, OY + p.y * S]; })); }
