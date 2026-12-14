@@ -155,7 +155,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.28';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.29';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -2472,6 +2472,10 @@ function drawParticles(filter) {
 
 function drawHeld() {
   if (!held) return;
+  if (held.item && held.src === 'shelf' && held.item.kind === 'egg') {   // a fresh egg is carried whole, in its shell, until it's cracked into the pan
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12;
+    drawImg(IMG.egg, held.x, held.y, MEAT.egg.grill * L.grill.R * 0.55, -0.25); ctx.restore(); return;
+  }
   if (held.item) {
     const it = held.item, onPrep = screen === 1 && held.src !== 'grill';
     const size = onPrep ? (it.kind === 'chicken' ? L.cutSize : MEAT[it.kind].plate * L.plate.d) : MEAT[it.kind].grill * L.grill.R * 1.05;
