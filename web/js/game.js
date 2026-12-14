@@ -30,6 +30,7 @@ const ASSETS = ['bg_spring', 'bg_summer', 'bg_fall', 'bg_winter', 'logo', 'board
   'bun_top', 'bun_bottom', 'bun_hotdog', 'salad_greens', 'salad_tomatoes_1', 'salad_tomatoes_2',
   'salad_onions_1', 'salad_onions_2', 'salad_onions_3', 'salad_onions_4',
   'top_bacon', 'top_cheese', 'top_lettuce', 'top_onion', 'top_pickle', 'top_tomato',
+  'egg', 'egg_cracked', 'egg_pan', 'egg_raw', 'egg_cooking', 'egg_overeasy', 'egg_fried', 'egg_burnt',
   'wand_flipper', 'wand_tongs', 'wand_knife', 'wand_grillbrush', 'wand_saucebrush',
   'sauce_ketchup', 'sauce_mustard', 'sauce_mayo', 'sauce_relish', 'sauce_bbq'];
 const IMG = {};
@@ -79,7 +80,9 @@ const MEAT = {
   tbun_bottom: { img: 'bun_bottom', bun: 'bun_bottom', sides: 1, rate: 1 / 10, grill: 0.66, plate: 0.64, name: 'Bottom bun', hitR: 0.32 },
   tbun_top: { img: 'bun_top', bun: 'bun_top', sides: 1, rate: 1 / 10, grill: 0.68, plate: 0.66, name: 'Top bun', hitR: 0.33 },
   tbun_hotdog: { img: 'bun_hotdog', bun: 'bun_hotdog', sides: 1, rate: 1 / 10, grill: 0.9, plate: 0.88, name: 'Hot dog bun', vert: true, hitR: 0.22 },
-  gcheese: { img: 'bun_bottom', sandwich: true, sides: 2, rate: 1 / 16, grill: 0.66, plate: 0.62, name: 'Grilled cheese', hitR: 0.32 }
+  gcheese: { img: 'bun_bottom', sandwich: true, sides: 2, rate: 1 / 16, grill: 0.66, plate: 0.62, name: 'Grilled cheese', hitR: 0.32 },
+  // eggs fry in the pan; the top sets slowly on its own (flip for over easy)
+  egg: { img: 'egg', egg: true, sides: 2, rate: 1 / 14, topRate: 0.45, grill: 0.64, plate: 0.62, name: 'Egg', hitR: 0.3 }
 };
 const isToasty = k => !!(MEAT[k] && (MEAT[k].bun || MEAT[k].sandwich));
 const BUN_TOAST = { bun_bottom: 'tbun_bottom', bun_top: 'tbun_top', bun_hotdog: 'tbun_hotdog' };
@@ -87,6 +90,8 @@ const BUN_TOAST = { bun_bottom: 'tbun_bottom', bun_top: 'tbun_top', bun_hotdog: 
 const ING = {
   patty: { img: 'burger_raw', type: 'meat', name: 'Patty' },
   hotdog: { img: 'hotdog_raw', type: 'meat', name: 'Hot dog' },
+  egg: { img: 'egg', type: 'meat', name: 'Egg' },
+  skillet: { img: 'egg_pan', type: 'skillet', name: 'Pan' },
   chicken: { img: 'chicken_raw', type: 'meat', name: 'Chicken' },
   plate: { img: 'plate', type: 'plate', name: 'Plate' },
   bun_bottom: { img: 'bun_bottom', type: 'base', dish: 'burger', size: 0.64, name: 'Bottom bun' },
@@ -105,7 +110,7 @@ const ING = {
 };
 const SCREEN_NAME = ['Grill', 'Prep'];
 const COOKED = ['cooked0', 'cooked1', 'cooked2'];
-const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese'],
+const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese', 'egg', 'skillet'],
   [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
 const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
 const TOOL_TIP = {
@@ -121,10 +126,11 @@ const TOOL_TIP_PREP = {
   knife: 'Knife: saw the blade up and down across the chicken. Every stroke is a cut.',
   sauce: TOOL_TIP.sauce
 };
-const DISH_NAME = { burger: 'Burger', hotdog: 'Hot dog', salad: 'Chicken salad', chickenburger: 'Chicken burger', grilledcheese: 'Grilled cheese' };
-const DISH_MEAT = { burger: 'patty', hotdog: 'hotdog', salad: 'chicken', chickenburger: 'chicken', grilledcheese: 'gcheese' };
-// the chicken burger is built on the burger buns
-const baseDish = d => d === 'chickenburger' ? 'burger' : d;
+const DISH_NAME = { burger: 'Burger', hotdog: 'Hot dog', salad: 'Chicken salad', chickenburger: 'Chicken burger', grilledcheese: 'Grilled cheese', eggsandwich: 'Egg sandwich' };
+const DISH_MEAT = { burger: 'patty', hotdog: 'hotdog', salad: 'chicken', chickenburger: 'chicken', grilledcheese: 'gcheese', eggsandwich: 'egg' };
+// the chicken burger and egg sandwich are built on the burger's bottom bun
+const baseDish = d => d === 'chickenburger' || d === 'eggsandwich' ? 'burger' : d;
+const EGG_NAME = { fried: 'Fried egg', overeasy: 'Egg, over easy' };
 const isBurgerish = d => d === 'burger' || d === 'chickenburger';
 
 // ---------------------------------------------------------------- state
@@ -134,7 +140,7 @@ let scene = 'loading';
 const GIRL_NAME = 'Char';
 const START_MONEY = 25;
 // what each shelf item costs ($)
-const COST = { patty: 4, hotdog: 3, chicken: 5, gcheese: 3, cheese: 1, plate: 0, bun_bottom: 1, bun_top: 1, bun_hotdog: 1, greens: 2, lettuce: 1, tomato: 1, onion: 1, pickle: 1, bacon: 2, s_tomato: 1, s_onion: 1 };
+const COST = { patty: 4, hotdog: 3, chicken: 5, gcheese: 3, egg: 1, skillet: 0, cheese: 1, plate: 0, bun_bottom: 1, bun_top: 1, bun_hotdog: 1, greens: 2, lettuce: 1, tomato: 1, onion: 1, pickle: 1, bacon: 2, s_tomato: 1, s_onion: 1 };
 let money = START_MONEY, moneyPulse = 0, starPulse = 0;   // money buys ingredients
 let score = 0, best = store.get('best', 0);              // stars earned this run = score
 let lives = 3, lifePulse = 0, runOrders = 0, lastFail = '';
@@ -149,7 +155,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.27';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.28';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -488,6 +494,25 @@ function stickyGunkUnder(it) {
   return s;
 }
 const landOnGrill = it => { it.landed = time; };
+let skillet = null;                        // { x, y, rot }: the pan's bowl centre on the grill (grill units) and which way its handle points
+const SK = { h: 1.02, bowl: 0.343, floor: 0.32, off: 0.177 };   // the egg (0.64 grill radii, a bottom bun's size) fills the pan to its rim, like a ring mould   // art height, bowl radius, floor radius (grill radii): one egg fills the pan
+function inSkillet(q, r = SK.bowl) { return !!skillet && hyp(q.x - skillet.x, q.y - skillet.y) < r; }
+function panEggs() { return items.filter(i => i.inPan && i.st === 'grill'); }
+function clampSkillet(q) { const d = hyp(q.x, q.y), k = d > 0.42 ? 0.42 / d : 1; return { x: q.x * k, y: q.y * k }; }
+function skilletHandleHit(w) {
+  if (!skillet) return false; const c = grillToL(skillet.x, skillet.y), R = L.grill.R, r = skillet.rot || 0, dx = w.x - c.x, dy = w.y - c.y;
+  const lx = dx * Math.cos(r) + dy * Math.sin(r), ly = -dx * Math.sin(r) + dy * Math.cos(r);   // in the pan's own frame (handle pointing down)
+  return Math.abs(lx) < R * 0.12 && ly > R * 0.3 && ly < R * 0.74;
+}
+function placeInPan(it) {   // the egg fills the pan
+  it.x = skillet.x; it.y = skillet.y; it.inPan = true; it.ring = true; it.st = 'grill'; landOnGrill(it);
+}
+function drawPanAt(x, y, r, shadow = true) {   // x, y = bowl centre; the handle points along r (0 = down)
+  const R = L.grill.R, h = SK.h * R;
+  if (shadow) { ctx.save(); ctx.globalAlpha = 0.22; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.ellipse(x + 8, y + 14, SK.bowl * R, SK.bowl * R * 0.96, 0, 0, TAU); ctx.fill(); ctx.restore(); }
+  drawImg(IMG.egg_pan, x - Math.sin(r) * h * SK.off, y + Math.cos(r) * h * SK.off, h, r);
+}
+function drawSkillet() { if (!skillet) return; const c = grillToL(skillet.x, skillet.y); drawPanAt(c.x, c.y, skillet.rot || 0); }
 function minSide(it) { return MEAT[it.kind].quarter ? it.sides.reduce((a, b) => a + b, 0) / it.sides.length : Math.min(...it.sides); }
 function maxSide(it) { return Math.max(...it.sides); }
 function newMeat(kind) {
@@ -500,7 +525,18 @@ function toastTint(v) {
   if (v <= PERFECT_HI) return ['#7a3d10', 0.5 + 0.12 * (v - PERFECT_LO) / (PERFECT_HI - PERFECT_LO)];
   return ['#1a0c04', 0.62 + 0.3 * clamp((v - PERFECT_HI) / (BURNT - PERFECT_HI))];
 }
-function itemImg(it) { const m = MEAT[it.kind]; return isToasty(it.kind) ? IMG[m.img] : IMG[m.img + '_' + stageOf(upVal(it))]; }
+function eggVal(it) { return (it.sides[0] + it.sides[1]) / 2; }
+function eggBlend(v) {
+  if (v < 0.3) return ['raw', null, 0];
+  if (v < 0.55) return ['raw', 'cooking', (v - 0.3) / 0.25];
+  if (v < 0.65) return ['cooking', 'overeasy', (v - 0.55) / 0.1];
+  if (v < 0.9) return ['overeasy', null, 0];
+  if (v < 1.0) return ['overeasy', 'fried', (v - 0.9) / 0.1];
+  if (v < PERFECT_HI) return ['fried', null, 0];
+  if (v < BURNT) return ['fried', 'burnt', (v - PERFECT_HI) / (BURNT - PERFECT_HI)];
+  return ['burnt', null, 0];
+}
+function itemImg(it) { const m = MEAT[it.kind]; return m.egg ? IMG['egg_' + eggBlend(Math.max(eggVal(it), maxSide(it) >= BURNT ? BURNT : 0))[0]] : isToasty(it.kind) ? IMG[m.img] : IMG[m.img + '_' + stageOf(upVal(it))]; }
 function sandwichMelt(it) { return clamp((it.sides[0] + it.sides[1]) / 2 / PERFECT_LO); }
 function drawToasty(it, m, size, r, alpha) {
   if (m.sandwich && !it.built) {   // still being built on the board: bun (cut side up), cheese, bacon
@@ -522,6 +558,14 @@ function drawMeat(it, x, y, size, rot = 0, alpha = 1) {
   let sy = 1, lift = 0;
   if (it.anim) { const t = clamp(it.anim.t / it.anim.dur); if (it.anim.type === 'flip') { sy = Math.max(0.08, Math.abs(Math.cos(t * Math.PI))); lift = -Math.sin(t * Math.PI) * size * 0.35; } else if (it.anim.type === 'roll') { sy = 1 - Math.sin(t * Math.PI) * 0.35; } }
   const r = rot + (m.vert ? Math.PI / 2 : 0);
+  if (m.egg) {
+    const [a, b, t] = eggBlend(Math.max(eggVal(it), maxSide(it) >= BURNT ? BURNT : 0));
+    ctx.save(); ctx.translate(x, y + lift); ctx.scale(1, sy);
+    const es = it.ring ? size * 1.16 : size;   // cooked in the pan: a perfect round, like a ring-mould egg
+    if (it.ring) { ctx.beginPath(); ctx.arc(0, 0, size * 0.5, 0, TAU); ctx.clip(); }
+    drawImg(IMG['egg_' + a], 0, 0, es, r, alpha); if (b) drawImg(IMG['egg_' + b], 0, 0, es, r, alpha * t);
+    ctx.restore(); return;
+  }
   if (isToasty(it.kind)) {
     ctx.save(); ctx.translate(x, y + lift); ctx.scale(1, sy);
     if (it.st !== 'held') { ctx.save(); ctx.globalAlpha = 0.18 * alpha; ctx.fillStyle = '#000'; ctx.beginPath(); if (m.vert) ctx.ellipse(4, 8, size * 0.5, size * 0.14, rot, 0, TAU); else ctx.ellipse(4, 8, size * 0.47, size * 0.44, rot, 0, TAU); ctx.fill(); ctx.restore(); }
@@ -602,7 +646,7 @@ function drawDonenessPips(it, x, y) {
 
 // ---------------------------------------------------------------- plate & accuracy
 function newPlate() { return { layers: [], strokes: [], x: 0, alpha: 1, leaving: false, placed: false, ox: 0, oy: 0 }; }
-function plateBases() { return plate ? plate.layers.filter(l => !l.garnish && ING[l.k] && ING[l.k].type === 'base') : []; }
+function plateBases() { return plate ? plate.layers.filter(l => !l.garnish && !l.cap && ING[l.k] && ING[l.k].type === 'base') : []; }
 function plateBase() { return plateBases()[0] || null; }
 function baseNear(q) { let best = null, bd = 1e9; for (const b of plateBases()) { const d = hyp(q.x - b.x, q.y - b.y); if (d < bd) { bd = d; best = b; } } return best; }
 function dishTitle(o) {
@@ -637,7 +681,7 @@ function picky(o) { return o.level >= 36; }                                     
 function topsNeed(o) { return o.qty || (o.dish === 'hotdog' ? o.n || 1 : 1); }
 // what the customer pays (before tip): a little over what the ingredients cost
 function menuPrice(o) {
-  const n = o.n || 1, cost = COST[DISH_MEAT[o.dish]] * n + (o.dish === 'burger' ? 2 : o.dish === 'hotdog' ? n : o.dish === 'grilledcheese' ? (o.bacon ? COST.bacon : 0) : 2) + o.tops.reduce((a, t) => a + COST[t] * topsNeed(o), 0);
+  const n = o.n || 1, cost = COST[DISH_MEAT[o.dish]] * n + (o.dish === 'burger' ? 2 : o.dish === 'hotdog' ? n : o.dish === 'grilledcheese' ? (o.bacon ? COST.bacon : 0) : 2) + (o.egg && o.dish !== 'eggsandwich' ? COST.egg : 0) + o.tops.reduce((a, t) => a + COST[t] * topsNeed(o), 0);
   return Math.ceil(cost * 1.3) + 1 + Math.floor(o.level / 8);
 }
 // one Lettuce button: salad greens (the base) when a salad order's plate is still empty, otherwise lettuce leaves
@@ -741,8 +785,8 @@ function newOrder() {
   orderNo++;
   const hl = orderNo - 1, lv = Math.min(7, Math.floor(hl / 4));   // hl = difficulty level (no cap), lv = dish complexity
   seasonIdx = Math.floor((orderNo - 1) / 4) % 4;
-  let dish = pick(lv < 1 ? ['burger', 'hotdog'] : ['burger', 'hotdog', 'salad', 'burger', 'chickenburger', ...(lv >= 2 ? ['grilledcheese'] : [])]);
-  if (lastDishes.length >= 2 && lastDishes.every(d => d === dish)) dish = pick(['burger', 'hotdog', 'salad', 'chickenburger', ...(lv >= 2 ? ['grilledcheese'] : [])].filter(d => d !== dish));
+  let dish = pick(lv < 1 ? ['burger', 'hotdog'] : ['burger', 'hotdog', 'salad', 'burger', 'chickenburger', ...(lv >= 2 ? ['grilledcheese', 'eggsandwich'] : [])]);
+  if (lastDishes.length >= 2 && lastDishes.every(d => d === dish)) dish = pick(['burger', 'hotdog', 'salad', 'chickenburger', ...(lv >= 2 ? ['grilledcheese', 'eggsandwich'] : [])].filter(d => d !== dish));
   lastDishes.push(dish); if (lastDishes.length > 2) lastDishes.shift();
   const o = { dish, tops: [], sauces: [], start: time, stars: 0, spent: 0, level: hl, heat: Math.floor((orderNo - 1) / 2), garnish: lv >= 4 ? (lv >= 6 ? 3 : 2) : 0 };
   o.n = dish === 'burger' ? (lv >= 6 && Math.random() < 0.3 ? 3 : lv >= 2 && Math.random() < (lv >= 4 ? 0.5 : 0.35) ? 2 : 1)
@@ -751,11 +795,16 @@ function newOrder() {
   if (isBurgerish(dish)) {
     o.tops = shuffle(BURGER_TOPS.slice()).slice(0, Math.min(5, (lv === 0 ? 0 : 1) + Math.floor(lv / 1.5) + (Math.random() < 0.5 ? 1 : 0)));
     o.sauces = shuffle(['ketchup', 'mustard', 'mayo', 'bbq', 'relish']).slice(0, nSauce).map(sc => ({ sauce: sc, shape: pick(lv < 2 ? ['heart', 'circle', 'zigzag'] : SHAPES_ROUND) }));
+    if (lv >= 2 && Math.random() < 0.3) o.egg = pick(['overeasy', 'fried']);   // an egg on top
   } else if (dish === 'hotdog') {
     if (lv >= 1 && Math.random() < 0.4 + lv * 0.08) o.tops = ['pickle'];
     if (lv >= 4 && Math.random() < 0.5) o.tops.push('bacon');
     const shp = shuffle(SHAPES_LONG.slice());
     o.sauces = shuffle(['ketchup', 'mustard', 'relish', 'mayo', 'bbq']).slice(0, nSauce).map((sc, i) => ({ sauce: sc, shape: shp[i % 3] }));
+  } else if (dish === 'eggsandwich') {   // toasted bottom buns, an egg, maybe toppings and sauces
+    o.egg = pick(['overeasy', 'fried']);
+    o.tops = lv >= 3 ? shuffle(['cheese', 'bacon', 'tomato', 'lettuce']).slice(0, Math.floor(rand(0, lv >= 5 ? 3 : 2))) : [];
+    o.sauces = shuffle(['ketchup', 'mayo', 'mustard']).slice(0, lv >= 5 ? 2 : 1).map(sc => ({ sauce: sc, shape: pick(lv < 3 ? ['heart', 'circle', 'zigzag'] : SHAPES_ROUND) }));
   } else if (dish === 'grilledcheese') {   // ketchup; harder orders add bacon inside and mayo
     o.bacon = lv >= 4 && Math.random() < 0.55;
     o.sauces = [{ sauce: 'ketchup', shape: pick(lv < 3 ? ['heart', 'circle', 'zigzag'] : SHAPES_ROUND) }];
@@ -766,9 +815,10 @@ function newOrder() {
     o.sauces = shuffle(['mayo', 'bbq', 'ketchup', 'mustard']).slice(0, Math.max(1, nSauce - 1)).map(sc => ({ sauce: sc, shape: pick(['swirl', 'zigzag', 'heart', 'star', 'circle']) }));
   }
   o.mult = 1 + hl * 0.1;
-  o.target = Math.round((55 * 1.5 + (DISH_MEAT[dish] === 'chicken' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
+  o.target = Math.round((55 * 1.5 + (DISH_MEAT[dish] === 'chicken' ? 25 * 1.5 : 0) + (o.n - 1) * 20 * 1.5 + (o.egg ? 20 : 0) + (dish === 'eggsandwich' ? 15 : 0) + o.tops.length * 6 + o.sauces.length * 12 + o.garnish * 6) * Math.max(0.7, 1 - hl * 0.006) / Math.min(1.4, grillHeatFor(o.heat)));
   o.patience = Math.round(o.target * Math.max(1.3, 2.4 - hl * 0.018));   // after this the customer leaves
   order = o; lostSet = new Set(); plate = newPlate(); shapeCache = null;
+  if (skillet && !panEggs().length) skillet = null;
   saveRun();   // auto save: start of the level
   if (orderNo === 1) { say('Hi! I\u2019m ' + GIRL_NAME + '!', 2.6); toast('Drag food from the shelf onto the grill to start!', 4.5); }
   else say(pick(['Order up!', 'New order!', 'Let\u2019s cook!', 'Ooh, ' + dishTitle(o).toLowerCase() + '!']), 2.2);
@@ -780,7 +830,7 @@ function orderStatus() {
   const b = plateBase(), food = plate.layers.filter(l => !l.garnish), n = order.n || 1;
   st.base = !!b && ING[b.k].dish === baseDish(order.dish) && plateBases().length >= (order.dish === 'hotdog' ? n : 1);
   st.meat = food.filter(l => l.item && l.item.kind === DISH_MEAT[order.dish]).length >= n;
-  st.cap = food.some(l => l.k === 'bun_top');
+  st.cap = food.some(l => l.k === 'bun_top' || l.cap);
   const need = topsNeed(order);
   order.tops.forEach(t => st.tops[t] = food.filter(l => l.k === t).length >= need);
   st.garnish = plate.layers.filter(l => l.garnish).length;
@@ -951,6 +1001,7 @@ function updateEndDrag(g, W) {
   const q = lToGrill({ x: nx, y: ny }), qd = hyp(q.x, q.y), k = qd > 0.82 ? 0.82 / qd : 1;
   it.x = q.x * k; it.y = q.y * k;
   const c2 = grillToL(it.x, it.y); it.rot = Math.atan2(W.y - c2.y, W.x - c2.x) - d.phi;
+  if (it.inPan && skillet) { it.x = skillet.x; it.y = skillet.y; }   // the egg stays in its pan
 }
 // knife: each up or down stroke across the chicken is a cut (saw back and forth)
 function knifeStroke(g, W) {
@@ -1036,6 +1087,7 @@ function onDown(e, p) {
     const ing = ING[sc.k];
     held = { src: 'shelf', k: sc.k, img: ing.imgs ? pick(ing.imgs) : ing.img, rot: ing.type === 'meat' || ing.type === 'base' || ing.type === 'plate' ? 0 : rand(-0.6, 0.6), x: p.x, y: p.y + heldOffset() };
     if (sc.k === 'pickle' && plateDish() === 'hotdog') held.rot = 0.72;
+    if (sc.k === 'skillet') held.rot = rand(-Math.PI, Math.PI);   // comes out at a random angle; scroll or twist to turn it before setting it down
     if (ing.type === 'meat') held.item = Object.assign(newMeat(sc.k), { st: 'held' });
     gesture.kind = 'drag'; SFX.pop(); return;
   }
@@ -1054,6 +1106,7 @@ function onDown(e, p) {
     return;
   }
   if (screen === 0 && lidOn && lidT > 0.6 && inRect(fw, L.lidHandle)) { gesture.kind = 'btn'; gesture.btn = L.lidHandle; return; }   // tap the lid's handle to lift it
+  if (screen === 0 && lidT < 0.4 && skilletHandleHit(fw)) { const q = lToGrill(fw); gesture.kind = 'skillet'; gesture.skOff = { x: skillet.x - q.x, y: skillet.y - q.y }; SFX.pop(); return; }   // move the pan by its handle
   gesture.kind = 'maybePan';
   if (!tipsSeen.wandTouch && (screen === 0 ? inGrate(fw) : onBoard(fw))) { tipsSeen.wandTouch = 1; toast('Grab the wand by its handle to move it!', 2.4); }
 }
@@ -1071,6 +1124,11 @@ function onMove(e, p) {
   }
   if (g.kind === 'pan') { pan = p.x - g.start.x; return; }
   if (g.kind === 'drag' && held) { held.x = p.x; held.y = p.y + heldOffset(); return; }
+  if (g.kind === 'skillet' && skillet) {
+    const q = lToGrill(toWorld(p)), n = { x: q.x + g.skOff.x, y: q.y + g.skOff.y }; g.skRaw = n;
+    const c = clampSkillet(n), dx = c.x - skillet.x, dy = c.y - skillet.y;
+    panEggs().forEach(e => { e.x += dx; e.y += dy; }); skillet.x = c.x; skillet.y = c.y; return;
+  }
   if (g.kind === 'stroke') { g.acted = true; addStrokePoint(toWorld(p)); return; }
   if (g.kind !== 'wand' || g.flicked) return;
   const tool = curTool(), fw = toWorld(p), W = wandAt(screen), prev = { x: W.x, y: W.y };
@@ -1143,6 +1201,12 @@ function onUp(e, p) {
       if (hit) pressButton(b); break;
     }
     case 'drag': dropHeld(g, tap, dt); break;
+    case 'skillet': {   // let go over the bin: the pan (and any eggs in it) goes in the bin
+      const bin = L.bins[0], w = toWorld(p);
+      if (skillet && hyp(w.x - bin.x, w.y - bin.y) < bin.r * 1.4) { items = items.filter(i => !(i.inPan && i.st === 'grill')); skillet = null; SFX.fall(); binPop = 1; popText('Pan away!', bin.x, bin.y - 90, '#ffe0ec', 40); }
+      else SFX.squish();
+      break;
+    }
     case 'wand': {
       const tool = curTool(), W = wandAt(screen), wasCarrying = !!(held && held.tool);
       if (held && held.tool) dropHeld(g, false, dt);              // letting go drops it
@@ -1204,8 +1268,8 @@ function lostTopping(k, wx, wy, img, rot, size) {
   toast(ING[k].name + ' is gone for this meal.', 2.2);
 }
 
-function sendToShelf(it, fromGrill) {
-  const free = [0, 1, 2].find(i => !shelfItem(i));
+function sendToShelf(it, fromGrill, want) {
+  const free = want != null && !shelfItem(want) ? want : [0, 1, 2].find(i => !shelfItem(i));
   if (free === undefined) { toast('The shelf only holds 3 cooked foods. Use one first!', 2); return false; }
   it.st = 'shelf'; it.slot = free; it.anim = null; SFX.squish();
   if (fromGrill) { toast(it.kind === 'chicken' ? 'On the shelf! On the Prep table, put the chicken on the board to slice it.' : 'On the shelf! Take it to the plate on the Prep table.', 2.6); }
@@ -1241,7 +1305,8 @@ function dropHeld(g, tap, dt) {
     if (tap) { back(); if (h.origin.st === 'board') toast(it.kind === 'chicken' && !it.sliced ? 'Slice the chicken with the Knife first!' : 'Drag the slices onto the salad.', 2); return; }
     if (overShelf || (overTab && overTab.scr === 1 && h.origin.st === 'grill')) {
       if (h.origin.st === 'shelf') { back(); return; }
-      if (!sendToShelf(it, h.origin.st === 'grill')) back(); return;
+      const ck = L.shelfCells[screen].find(c => COOKED.includes(c.k) && inRect(sp, c));   // the Cooked spot it was dropped on, if free
+      if (!sendToShelf(it, h.origin.st === 'grill', ck ? COOKED.indexOf(ck.k) : null)) back(); return;
     }
     if (screen === 1) {
       if (inPlate(w)) { if (placeMeatOnPlate(it, w)) return; back(); return; }
@@ -1252,7 +1317,12 @@ function dropHeld(g, tap, dt) {
       back(); return;
     }
     if (h.origin.st === 'grill' && !overShelf && !inGrate(w)) { back(); toast('Move cooked food to the shelf first!', 2); return; }
-    if (inGrate(w) && lidT < 0.4) { const q = lToGrill(w); const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.x = q.x * k; it.y = q.y * k; landOnGrill(it); SFX.squish(); return; }
+    if (inGrate(w) && lidT < 0.4) {
+      const q = lToGrill(w);
+      if (it.kind === 'egg') { if (!inSkillet(q) || panEggs().some(e => e !== it)) { back(); toast(inSkillet(q) ? 'The pan is full!' : 'Eggs cook in the pan!', 1.8); return; } placeInPan(it); SFX.squish(); return; }
+      if (inSkillet(q)) { back(); toast('The pan is just for eggs!', 1.8); return; }
+      const d = hyp(q.x, q.y); const k = d > 0.8 ? 0.8 / d : 1; it.st = 'grill'; it.inPan = false; it.x = q.x * k; it.y = q.y * k; landOnGrill(it); SFX.squish(); return;
+    }
     back(); return;
   }
   dropIngredient(h, w, overShelf, overTab);
@@ -1263,8 +1333,30 @@ function dropIngredient(h, w, overShelf, overTab) {
   // one tomato / onion button: slices on burgers and hot dogs, chopped pieces on a salad
   if ((h.k === 'tomato' || h.k === 'onion') && !h.item && plateDish() === 'salad') { h.k = 's_' + h.k; h.img = pick(ING[h.k].imgs || [ING[h.k].img]); }
   const ing = ING[h.k];
+  // ---- the frying pan
+  if (ing.type === 'skillet') {
+    if (screen !== 0 || !inGrate(w)) { if (!overShelf) toast('Put the pan on the grill!', 1.6); return; }
+    if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
+    if (skillet) { toast('There\u2019s already a pan on the grill.', 1.8); return; }
+    skillet = { ...clampSkillet(lToGrill(w)), rot: h.rot || 0 }; SFX.lid();
+    if (!tipsSeen.skillet) { tipsSeen.skillet = 1; toast('Crack eggs into the pan! Drag the pan by its handle to move it, or into the bin to put it away.', 3.4); }
+    return;
+  }
   // ---- raw meat from the shelf
   if (ing.type === 'meat') {
+    if (screen === 0 && inGrate(w) && h.k === 'egg') {   // eggs get cracked into the pan
+      if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
+      const q = lToGrill(w);
+      if (!skillet) { toast('Put the frying pan on the grill first (it\u2019s on the shelf)!', 2.4); return; }
+      if (!inSkillet(q)) { toast('Crack the egg into the pan!', 1.8); return; }
+      if (panEggs().length) { toast('The pan is full! One egg at a time.', 1.8); return; }
+      const it = h.item; it.rot = rand(-0.5, 0.5); placeInPan(it); items.push(it); payIf('egg', w.x, w.y);
+      particles.push({ type: 'fall', img: IMG.egg_cracked, x: w.x, y: w.y - 30, vx: rand(-40, 40), vy: -140, life: 0.8, max: 0.8, size: L.grill.R * 0.34, rot: rand(-0.4, 0.4), vr: rand(-3, 3) });
+      SFX.chop(); SFX.squish(); noise(0.4, 4500, 0.18, 0.6);
+      if (!tipsSeen.egg) { tipsSeen.egg = 1; toast('Fried: cook it until it\u2019s set. Over easy: flip it once and take it off while the yolk is still soft.', 4); }
+      return;
+    }
+    if (screen === 0 && inGrate(w) && inSkillet(lToGrill(w))) { toast('The pan is just for eggs!', 1.8); return; }
     if (screen === 0 && inGrate(w)) {
       if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
       const q = lToGrill(w), d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
@@ -1278,9 +1370,10 @@ function dropIngredient(h, w, overShelf, overTab) {
     return;
   }
   // ---- a bun dropped on a Cooked spot (Prep shelf) waits there to be toasted on the grill
-  if (screen === 1 && BUN_TOAST[h.k] && L.shelfCells[1].some(c => COOKED.includes(c.k) && inRect(sp, c))) {
+  const ckCell = screen === 1 && BUN_TOAST[h.k] ? L.shelfCells[1].find(c => COOKED.includes(c.k) && inRect(sp, c)) : null;
+  if (ckCell) {
     const it = Object.assign(newMeat(BUN_TOAST[h.k]), { rot: 0 });
-    if (!sendToShelf(it, false)) return;
+    if (!sendToShelf(it, false, COOKED.indexOf(ckCell.k))) return;
     items.push(it); payIf(h.k, w.x, w.y);
     if (!tipsSeen.toastBun) { tipsSeen.toastBun = 1; toast('Bun on the shelf! Drag it onto the grill to toast it, then back to the shelf and onto the plate.', 3.4); }
     return;
@@ -1333,8 +1426,11 @@ function dropIngredient(h, w, overShelf, overTab) {
   }
   if (!plate.placed) { toast('Put a plate on the board first (it\u2019s on the shelf)!', 2.4); return; }
   const pp = lToPlate(w);
+  // an egg sandwich's second bottom bun is its lid
+  const asCap = h.k === 'bun_bottom' && order.dish === 'eggsandwich' && plateBases().some(b => b.k === 'bun_bottom');
+  const isCap = h.k === 'bun_top' || asCap;
   // ---- bases (they sit on top of any garnish already on the plate)
-  if (ing.type === 'base') {
+  if (ing.type === 'base' && !asCap) {
     if (!inPlate(w)) { toast('Put it on the plate!', 1.5); return; }
     const bases = plateBases(), dish = ing.dish, maxB = dish === 'hotdog' && order.dish === 'hotdog' ? order.n || 1 : 1;
     if (bases.length && (ING[bases[0].k].dish !== dish || bases.length >= maxB)) { toast('There’s already food on this plate. Use Clear to start over.', 2.4); return; }
@@ -1356,7 +1452,7 @@ function dropIngredient(h, w, overShelf, overTab) {
   const acc = onFood ? Math.max(0.05, placeAccuracy(pp, sz)) : -1;
   if (h.k === 'bun_top' && plateDish() !== 'burger') { toast('Top buns are for burgers!', 1.8); return; }
   if (acc < 0) {
-    if (h.k === 'bun_top') { toast('Missed the burger! Try again.', 1.6); return; }
+    if (isCap) { toast('Missed! Try again.', 1.6); return; }
     payIf(h.k, w.x, w.y);
     if (inPlate(w)) {
       plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: Math.min(sz * 0.75, 0.24), garnish: true });
@@ -1366,7 +1462,7 @@ function dropIngredient(h, w, overShelf, overTab) {
     }
     lostTopping(h.k, w.x, w.y, h.img, h.rot, sz * L.plate.d); return;
   }
-  plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: sz, acc });
+  plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: sz, acc, ...(asCap ? { cap: true } : {}) });
   payIf(h.k, w.x, w.y); SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
   if (acc >= 0.85) setFace('happy', 1.2);
 }
@@ -1381,6 +1477,19 @@ function placeToastBun(it, w) {
 function placeMeatOnPlate(it, w) {
   if (!plate.placed) { toast('Put a plate on the board first!', 2); return false; }
   if (MEAT[it.kind].bun) return placeToastBun(it, w);
+  if (it.kind === 'egg') {
+    const bs = plateBases(), b = bs[0];
+    if (!b) { toast('Put a bottom bun on the plate first!', 2); return false; }
+    if (ING[b.k].dish !== 'burger') { toast('Eggs go on burgers and egg sandwiches!', 2); return false; }
+    if (plate.layers.some(l => l.item && l.item.kind === 'egg')) { toast('There\u2019s already an egg on it!', 1.8); return false; }
+    const pp = lToPlate(w), sz = MEAT.egg.plate, acc = placeAccuracy(pp, sz, b);
+    if (acc < 0) { toast('Missed! Drop it right on the bun.', 2); return false; }
+    const meats = plate.layers.filter(l => l.item);
+    items = items.filter(i => i !== it); it.st = 'plate';
+    plate.layers.push({ k: 'egg', item: it, x: pp.x, y: pp.y - meats.length * 0.035, rot: it.rot, size: sz, acc, on: b });
+    SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
+    return true;
+  }
   if (it.kind === 'gcheese') {   // the grilled cheese is the whole dish: it sits right on the plate
     if (plateBases().length) { toast('There\u2019s already food on this plate. Use Clear to start over.', 2.4); return false; }
     const pp = lToPlate(w), r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1;
@@ -1396,7 +1505,7 @@ function placeMeatOnPlate(it, w) {
   if (it.kind === 'chicken' && (bases.length ? ING[bases[0].k].dish === 'burger' : order.dish === 'chickenburger')) need = 'burger';
   if (!bases.length) { toast('Put the ' + { burger: 'bottom bun', hotdog: 'hot dog bun', salad: 'lettuce' }[need] + ' on the plate first!', 2.4); return false; }
   if (ING[bases[0].k].dish !== need) { toast('That doesn’t go on this plate!', 2); return false; }
-  const meats = plate.layers.filter(l => l.item);
+  const meats = plate.layers.filter(l => l.item && l.item.kind !== 'egg');
   let b;
   if (need === 'hotdog') {
     b = baseNear(pp);
@@ -1426,13 +1535,14 @@ function flipItem(it) {
   if (MEAT[it.kind].quarter) { toast('Hot dogs don\u2019t flip! Grab an end with the Tongs and swing it a quarter turn.', 2.6); return; }
   if (it.anim) return;
   const c = grillToL(it.x, it.y), dog = it.kind === 'hotdog';
-  const gn = stickyGunkUnder(it);   // sticks only where the grate was already dirty when it was put down
+  const gn = it.inPan ? 0 : stickyGunkUnder(it);   // sticks only where the grate was already dirty when it was put down (never in the pan)
   if (gn > 1.6 && Math.random() < Math.min(0.9, 0.25 + (gn - 1.6) * 0.25)) {
     it.anim = { type: 'roll', t: 0, dur: 0.25 }; popText('Stuck!', c.x, c.y - 60, '#ffe0ec');
     toast('Food is sticking! Scrub the grill with the Grill brush.', 2.4); SFX.squish(); return;
   }
   const v = it.sides[it.down];
-  if (it.sides.length > 1) it.down = 1 - it.down; it.anim = dog ? { type: 'roll', t: 0, dur: 0.34 } : { type: 'flip', t: 0, dur: 0.38 }; SFX.flip();
+  if (it.sides.length > 1) it.down = 1 - it.down;
+  it.flipped = true; it.anim = dog ? { type: 'roll', t: 0, dur: 0.34 } : { type: 'flip', t: 0, dur: 0.38 }; SFX.flip();
   if (v >= PERFECT_LO && v <= PERFECT_HI) { popText(dog ? 'Perfect roll!' : 'Perfect flip!', c.x, c.y - 70); addStars(3, c.x, c.y - 30); setFace('happy', 1.2); }
   else if (v < 0.5) popText('Too soon!', c.x, c.y - 70, '#ffe0ec');
 }
@@ -1506,6 +1616,17 @@ function styleScore() {
   pts += Math.min(6, deco / 12);
   return Math.min(24, Math.round(pts));
 }
+// fried = cooked through; over easy = flipped once, taken off while the yolk is still soft
+function eggResult(it, style) {
+  const v = eggVal(it);
+  if (maxSide(it) >= BURNT) return { burnt: true, t: 'Burnt egg…', n: 0 };
+  if (v < 0.35) return { fail: true, t: 'Raw egg!', n: 0 };
+  if (style === 'fried') return v >= 0.9 ? { t: 'Fried egg, cooked through', n: 1 } : { slip: true, t: 'Egg a bit runny (wanted fried)', n: 0.3 };
+  if (!it.flipped) return { slip: true, t: 'Wanted it over easy (flip it!)', n: 0.3 };
+  if (v > 0.95) return { slip: true, t: 'Over easy, but the yolk went hard', n: 0.3 };
+  if (v < 0.55) return { slip: true, t: 'Egg a bit runny', n: 0.3 };
+  return { t: 'Egg over easy', n: 1 };
+}
 function serve() {
   const o = order, res = { lines: [], stars: 0, face: 'happy' };
   let fail = false, burnt = false, slip = false;
@@ -1517,6 +1638,11 @@ function serve() {
   if (!meats.length) { fail = true; add('Missing the ' + MEAT[kind].name.toLowerCase(), 0, false); }
   else {
     if (meats.length < n) { fail = true; add('Only ' + meats.length + ' of ' + n + ' ' + (kind === 'patty' ? 'patties' : 'hot dogs'), 0, false); }
+    if (kind === 'egg') {   // the egg sandwich's egg is its main
+      const r = eggResult(meats[0].item, o.egg);
+      if (r.burnt) burnt = true; if (r.fail) fail = true; if (r.slip) slip = true;
+      add(r.t, Math.round(20 * r.n), !(r.burnt || r.fail || r.slip));
+    } else {
     const mn = Math.min(...meats.map(l => minSide(l.item))), mx = Math.max(...meats.map(l => maxSide(l.item))), k = meats.length;
     if (mx >= BURNT) { burnt = true; add('Burnt ' + MEAT[kind].name.toLowerCase() + '…', 0, false); }
     else if (kind === 'chicken' && mn < PERFECT_LO) { fail = true; add('Pink chicken! Not safe to eat', 0, false); }
@@ -1524,8 +1650,18 @@ function serve() {
     else if (mn < PERFECT_LO) { slip = true; add('A little undercooked', 5 * k, false); }
     else if (mx > PERFECT_HI) add('Well done (a bit crispy)' + xn, 12 * k);
     else add('Cooked perfectly!' + xn, 20 * k);
+    }
   }
   if (isBurgerish(o.dish)) { if (food.some(l => l.k === 'bun_top')) add('Top bun', 2); else { slip = true; add('Forgot the top bun', 0, false); } }
+  if (o.dish === 'eggsandwich') {   // a second toasted bottom bun on top, and both buns toasted
+    if (food.some(l => l.cap)) add('Top bun', 2); else { slip = true; add('Forgot the top bun', 0, false); }
+    const bunsL = food.filter(l => l.k === 'bun_bottom'), raw = bunsL.filter(l => l.toast == null || l.toast < 0.5).length;
+    if (raw) { slip = true; add(raw > 1 ? 'Buns weren\u2019t toasted' : 'A bun wasn\u2019t toasted', 0, false); }
+  } else if (o.egg) {   // an egg on the burger
+    const e = food.find(l => l.item && l.item.kind === 'egg');
+    if (!e) { slip = true; add('Missing the ' + EGG_NAME[o.egg].toLowerCase(), 0, false); }
+    else { const r = eggResult(e.item, o.egg); if (r.burnt || r.fail || r.slip) slip = true; add(r.t, Math.round(8 * r.n), !(r.burnt || r.fail || r.slip)); }
+  }
   if (o.bacon && meats.length) { if (meats[0].item.bacon) add('Bacon inside', 2); else { slip = true; add('Forgot the bacon inside', 0, false); } }
   const need = topsNeed(o);
   o.tops.forEach(t => { const n = food.filter(l => l.k === t).length; const nm = ING[t].name + (need > 1 ? ' ×' + need : ''); if (n >= need) add(nm, 2 * need); else { slip = true; add('Missing ' + nm.toLowerCase(), 0, false); } });
@@ -1536,13 +1672,13 @@ function serve() {
   });
   const gCount = plate.layers.filter(l => l.garnish).length;
   if (o.garnish) { if (gCount >= o.garnish) add('Garnish ×' + o.garnish, 4); else { slip = true; add('Needed ' + o.garnish + ' garnishes', 0, false); } }
-  const core = res.stars, coreMax = 20 * n + (isBurgerish(o.dish) ? 2 : 0) + (o.bacon ? 2 : 0) + o.tops.length * 2 * need + o.sauces.length * 15 + (o.garnish ? 4 : 0);
+  const core = res.stars, coreMax = 20 * n + (isBurgerish(o.dish) || o.dish === 'eggsandwich' ? 2 : 0) + (o.egg && o.dish !== 'eggsandwich' ? 8 : 0) + (o.bacon ? 2 : 0) + o.tops.length * 2 * need + o.sauces.length * 15 + (o.garnish ? 4 : 0);
   const style = styleScore(); if (style > 0) add('Style points', style);
   // toasted buns are a bit of style: golden-brown best, burnt is a shame
   const tb = plate.layers.filter(l => l.toast != null && !l.garnish);
   const tpts = tb.reduce((a, l) => a + (l.toast >= BURNT ? 0 : l.toast >= PERFECT_LO && l.toast <= PERFECT_HI ? 3 : l.toast >= 0.4 ? 1 : 0), 0), nb = tb.filter(l => l.toast >= BURNT).length;
   if (tpts) add('Toasted bun' + (tb.length > 1 ? 's' : ''), tpts);
-  if (nb) add('Burnt bun' + (nb > 1 ? 's' : ''), 0, false);
+  if (nb) { add('Burnt bun' + (nb > 1 ? 's' : ''), 0, false); if (o.dish === 'eggsandwich') slip = true; }
   const secs = time - o.start;
   if (!fail && !burnt) {
     add('Served!', 10);
@@ -1596,7 +1732,7 @@ function snapshot(extra) {
   const its = items.map(it => it.st === 'held' ? { ...it, st: 'grill', anim: null } : { ...it, anim: null });
   const marks = grimeMarks.map(m => { const { lumps, ...r } = m; return r; });
   return { v: SAVE_V, at: Date.now(), money, score, lives, runOrders, orderNo, lastDishes, lastFail, seasonIdx, items: its, plate: plate && { ...plate, leaving: false, alpha: 1, x: 0 },
-    order, lost: [...lostSet], grime, grimeMarks: marks, lidOn, time, screen, sauceSel, nextId, wandPos, tipsSeen, seenPrepHint, ...extra };
+    order, lost: [...lostSet], grime, grimeMarks: marks, skillet, lidOn, time, screen, sauceSel, nextId, wandPos, tipsSeen, seenPrepHint, ...extra };
 }
 function saveRun(extra) { if (scene === 'play') { store.set('run', snapshot(extra)); saveFlag = null; } }
 function continueRun() {
@@ -1605,7 +1741,7 @@ function continueRun() {
   try {
     money = r.money; score = r.score; lives = r.lives; runOrders = r.runOrders; orderNo = r.orderNo; lastDishes = r.lastDishes || []; lastFail = r.lastFail || '';
     seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); order = r.order; lostSet = new Set(r.lost || []);
-    grime = r.grime || 0; grimeMarks = r.grimeMarks || []; lidOn = !!r.lidOn; lidT = lidOn ? 1 : 0; time = r.time || 0;
+    grime = r.grime || 0; grimeMarks = r.grimeMarks || []; skillet = r.skillet || null; lidOn = !!r.lidOn; lidT = lidOn ? 1 : 0; time = r.time || 0;
     screen = r.screen || 0; camT = screen; sauceSel = r.sauceSel || sauceSel; nextId = Math.max(nextId, r.nextId || 1);
     wandPos = r.wandPos || [null, null]; tipsSeen = r.tipsSeen || tipsSeen; seenPrepHint = !!r.seenPrepHint;
     held = null; gesture = null; summary = null; particles = []; toasts = []; shapeCache = null; gunkKey = ''; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null; paused = false;
@@ -1632,7 +1768,7 @@ function saveAndQuit() {
 // ---------------------------------------------------------------- run start / game over
 function newRun() {
   money = START_MONEY; score = 0; lives = 3; runOrders = 0; orderNo = 0; lastDishes = []; lastFail = '';
-  items = []; grime = 0; grimeMarks = []; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null;
+  items = []; grime = 0; grimeMarks = []; skillet = null; lidOn = false; held = null; summary = null; screen = 0; camT = 0; wandPos = [null, null]; tongsClosed = false; wandPop = null; wandFloat = null; pressTarget = null;
   scene = 'play'; newOrder();
 }
 let over = null;
@@ -1908,11 +2044,11 @@ function update(dt) {
       }
     }
     const heat = (0.55 + 0.65 * (1 - clamp(d) ** 2)) * (lidOn ? 2 : 1) * grillHeat() * (it === pressed ? PRESS_BOOST : 1);
-    it.gt = (it.gt || 0) + dt * heat; if (it.gt > 5) { it.gt = 0; addGrimeMark(it, it.sides[it.down] >= PERFECT_HI); }
+    if (!it.inPan) { it.gt = (it.gt || 0) + dt * heat; if (it.gt > 5) { it.gt = 0; addGrimeMark(it, it.sides[it.down] >= PERFECT_HI); } }
     const before = it.sides[it.down];
     it.sides[it.down] += m.rate * heat * dt * (it.glaze > 0.2 ? 1.08 : 1) * (before > 1 ? 0.6 : 1); // lingers at well done
     // the lid traps heat, so the top side cooks a little too
-    for (let s = 0; s < it.sides.length; s++) if (s !== it.down) { const u = it.sides[s]; it.sides[s] += m.rate * (lidOn ? 0.3 : 0.04) * heat * dt * (u > 1 ? 0.6 : 1); }
+    for (let s = 0; s < it.sides.length; s++) if (s !== it.down) { const u = it.sides[s]; it.sides[s] += m.rate * (lidOn ? Math.max(0.3, m.topRate || 0) : (m.topRate || 0.04)) * heat * dt * (u > 1 ? 0.6 : 1); }
     sizzle += 0.6 + heat * 0.4 + (it === pressed ? 1 : 0);
     if (it === pressed && Math.random() < dt * 11) {   // juice beads up on the food and glistens
       const c = grillToL(it.x, it.y), R = MEAT[it.kind].hitR * L.grill.R, a = rand(0, TAU), r = R * rand(0.55, 0.92);   // squeezed out toward the edges, around the flipper
@@ -2018,6 +2154,7 @@ function drawGrill() {
     ctx.restore();
   }
   if (grimeMarks.length) drawGunk(g);   // caked-on, crispy buildup along the bars where food has been cooking
+  drawSkillet();
   const fu = flipperUnder();
   for (const it of items) if (it.st === 'grill' && it !== fu) { const c = grillToL(it.x, it.y); drawMeat(it, c.x, c.y, MEAT[it.kind].grill * g.R, it.rot); }
   if (lidT > 0.001) drawImg(IMG.grill_lid, g.cx, g.cy - (1 - lidT) * g.R * 0.7, g.w * 0.86, 0, lidT);
@@ -2146,6 +2283,7 @@ function drawGirl() {
 
 function drawIcon(k, x, y, size) {
   if (k === 'gcheese') { drawTinted(IMG.bun_bottom, x, y, size, 0, '#7a3d10', 0.5); return; }
+  if (k === 'egg') { drawImg(IMG.egg_fried, x, y, size); return; }
   if (MEAT[k]) { drawImg(IMG[MEAT[k].img + '_welldone'], x, y, size, MEAT[k].vert ? Math.PI / 2 : 0); return; }
   const ing = ING[k]; drawImg(IMG[ing.img], x, y, size, ing.vert ? Math.PI / 2 : 0);
 }
@@ -2186,9 +2324,10 @@ function drawTicket() {
   }
   const rows = [];
   const n = order.n || 1;
-  const parts = order.dish === 'grilledcheese' ? ['bun_bottom', 'cheese', 'bun_bottom'] : order.dish === 'chickenburger' ? ['bun_bottom', 'chicken', 'bun_top'] : order.dish === 'burger' ? ['bun_bottom', ...Array(n).fill('patty'), 'bun_top'] : order.dish === 'hotdog' ? (n > 1 ? ['bun_hotdog', 'hotdog', 'bun_hotdog', 'hotdog'] : ['bun_hotdog', 'hotdog']) : ['greens', 'chicken'];
-  const blabel = order.dish === 'grilledcheese' ? 'Grilled cheese (both sides)' : order.dish === 'chickenburger' ? 'Bun + chicken breast + bun' : order.dish === 'salad' ? 'Greens + sliced chicken' : order.dish === 'burger' ? (n > 1 ? 'Bun + ' + n + ' patties + bun' : 'Bun + patty + bun') : n > 1 ? n + ' buns + ' + n + ' hot dogs' : 'Bun + hot dog';
-  rows.push({ icons: parts, label: blabel, ok: st.base && st.meat && (!isBurgerish(order.dish) || st.cap) });
+  const parts = order.dish === 'eggsandwich' ? ['bun_bottom', 'egg', 'bun_bottom'] : order.dish === 'grilledcheese' ? ['bun_bottom', 'cheese', 'bun_bottom'] : order.dish === 'chickenburger' ? ['bun_bottom', 'chicken', 'bun_top'] : order.dish === 'burger' ? ['bun_bottom', ...Array(n).fill('patty'), 'bun_top'] : order.dish === 'hotdog' ? (n > 1 ? ['bun_hotdog', 'hotdog', 'bun_hotdog', 'hotdog'] : ['bun_hotdog', 'hotdog']) : ['greens', 'chicken'];
+  const blabel = order.dish === 'eggsandwich' ? 'Toasted buns + ' + (order.egg === 'fried' ? 'fried egg' : 'egg over easy') : order.dish === 'grilledcheese' ? 'Grilled cheese (both sides)' : order.dish === 'chickenburger' ? 'Bun + chicken breast + bun' : order.dish === 'salad' ? 'Greens + sliced chicken' : order.dish === 'burger' ? (n > 1 ? 'Bun + ' + n + ' patties + bun' : 'Bun + patty + bun') : n > 1 ? n + ' buns + ' + n + ' hot dogs' : 'Bun + hot dog';
+  rows.push({ icons: parts, label: blabel, ok: st.base && st.meat && (!isBurgerish(order.dish) && order.dish !== 'eggsandwich' || st.cap) });
+  if (order.egg && order.dish !== 'eggsandwich') rows.push({ icons: ['egg'], label: EGG_NAME[order.egg], ok: !!plate && plate.layers.some(l => l.item && l.item.kind === 'egg') });
   if (order.bacon) rows.push({ icons: ['bacon'], label: 'Bacon inside', ok: plate && plate.layers.some(l => l.item && l.item.kind === 'gcheese' && l.item.bacon) });
   order.tops.forEach(t => rows.push({ icons: [t], label: ING[t].name + (topsNeed(order) > 1 ? ' \u00d7' + topsNeed(order) : ''), ok: st.tops[t] }));
   if (order.garnish) rows.push({ icons: ['pickle'], label: 'Garnish the plate \u00d7' + order.garnish, ok: st.garnish >= order.garnish });
@@ -2211,7 +2350,7 @@ function drawShelf() {
   ctx.save(); ctx.shadowColor = 'rgba(122,35,73,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.fillStyle = 'rgba(255,246,250,0.95)'; ctx.fill(); ctx.restore();
   rr(sh.x, sh.y, sh.w, sh.h, 28); ctx.lineWidth = 5; ctx.strokeStyle = '#e7739f'; ctx.stroke();
-  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops.map(t => t.replace('s_', '')), ...(order.dish === 'grilledcheese' ? ['bun_bottom', 'cheese', ...(order.bacon ? ['bacon'] : [])] : order.dish === 'chickenburger' ? ['chicken', 'bun_bottom', 'bun_top'] : order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
+  const needed = new Set(order ? [...(plate && !plate.placed ? ['plate'] : []), ...order.tops.map(t => t.replace('s_', '')), ...(order.egg ? ['egg', ...(skillet ? [] : ['skillet'])] : []), ...(order.dish === 'eggsandwich' ? ['bun_bottom'] : order.dish === 'grilledcheese' ? ['bun_bottom', 'cheese', ...(order.bacon ? ['bacon'] : [])] : order.dish === 'chickenburger' ? ['chicken', 'bun_bottom', 'bun_top'] : order.dish === 'burger' ? ['patty', 'bun_bottom', 'bun_top'] : order.dish === 'hotdog' ? ['hotdog', 'bun_hotdog'] : ['chicken', 'greens'])] : []);
   L.shelfCells[screen].forEach(c => {
     if (COOKED.includes(c.k)) {
       const it = cookedCellItem(c.k), cx = c.x + c.w / 2, cy = c.y + c.h / 2, r = Math.min(c.w, c.h) * 0.42;
@@ -2232,7 +2371,7 @@ function drawShelf() {
     const cost = priceOf(c.k);
     if (cost) { const tx = c.x + c.w - 14, ty = c.y + 24, poor = cost > money; ctx.font = font(26, 900); const tw = ctx.measureText(cost + '').width + 40; rr(tx - tw, ty - 18, tw, 36, 18); ctx.fillStyle = poor ? '#e04848' : '#fff4c7'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = poor ? '#a82020' : '#d6a21e'; ctx.stroke(); text(cost + '', tx - tw + 14, ty + 1, 26, poor ? '#fff' : '#7a4300', 'left', 900); coin(tx - 15, ty, 12); }
     else if (c.k === 'plate') text('Free', c.x + c.w - 14, c.y + 24, 24, '#3a9a48', 'right', 900, '#fff', 5);
-    if (screen === 0) text(ING[c.k].name, cx, c.y + c.h - 24, 30, '#8b2c55', 'center', 800, '#fff', 6);
+    if (screen === 0) text(ING[c.k].name, cx, c.y + c.h - 24, Math.min(30, c.w * 0.2), '#8b2c55', 'center', 800, '#fff', 6);
     if (lost) { ctx.save(); ctx.strokeStyle = '#d0446f'; ctx.lineWidth = 7; ctx.lineCap = 'round'; const r = sz * 0.3; ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r); ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r); ctx.stroke(); ctx.restore(); }
   });
 }
@@ -2337,6 +2476,8 @@ function drawHeld() {
     const it = held.item, onPrep = screen === 1 && held.src !== 'grill';
     const size = onPrep ? (it.kind === 'chicken' ? L.cutSize : MEAT[it.kind].plate * L.plate.d) : MEAT[it.kind].grill * L.grill.R * 1.05;
     drawMeat(it, held.x, held.y, size, onPrep ? 0 : it.rot);
+  } else if (held.k === 'skillet') {
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12; drawPanAt(held.x, held.y, held.rot, false); ctx.restore();
   } else {
     const ing = ING[held.k], size = held.k === 'plate' ? L.plate.d : screen === 1 ? ing.size * L.plate.d : held.k === 'cheese' ? MEAT.patty.grill * L.grill.R : ing.size * L.plate.d;
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 12;
@@ -2538,7 +2679,7 @@ loadAssets(() => {
   scene = 'title';
   initLeaderboard();
   if (window.__MGS_TEST) window.__MGS = {
-    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, wandOff: sc => wandOffScreen(sc), wandFloating: () => !!wandFloat, pressed: () => { const p = pressedItem(); return p ? items.indexOf(p) : -1; }, spawn: sc => wandSpawn(sc), paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(), playBtns: () => titlePlayButtons(), confirmBtns: () => confirmButtons(), hasSave: () => hasSave(), save: () => store.get('run', null), confirmOpen: () => titleConfirm,
+    setScore(n) { score = n; }, grime: () => grimeMarks, setWand(sc, x, y) { const W = wandAt(sc); W.x = x; W.y = y; }, wandOff: sc => wandOffScreen(sc), wandFloating: () => !!wandFloat, pressed: () => { const p = pressedItem(); return p ? items.indexOf(p) : -1; }, spawn: sc => wandSpawn(sc), paused: () => paused, time: () => time, pauseBtns: () => pauseButtons(), nameOpen: () => nameBox.open, overBtns: () => overButtons(), titleBtns: () => titleButtons(), playBtns: () => titlePlayButtons(), confirmBtns: () => confirmButtons(), hasSave: () => hasSave(), save: () => store.get('run', null), confirmOpen: () => titleConfirm, skillet: () => skillet, panHandle: () => { if (!skillet) return null; const c = grillToL(skillet.x, skillet.y), r = skillet.rot || 0; return { x: c.x - Math.sin(r) * L.grill.R * 0.55, y: c.y + Math.cos(r) * L.grill.R * 0.55 }; },
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
