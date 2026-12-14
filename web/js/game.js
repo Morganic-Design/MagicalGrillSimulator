@@ -81,7 +81,7 @@ const MEAT = {
   tbun_top: { img: 'bun_top', bun: 'bun_top', sides: 1, rate: 1 / 10, grill: 0.68, plate: 0.66, name: 'Top bun', hitR: 0.33 },
   tbun_hotdog: { img: 'bun_hotdog', bun: 'bun_hotdog', sides: 1, rate: 1 / 10, grill: 0.9, plate: 0.88, name: 'Hot dog bun', vert: true, hitR: 0.22 },
   gcheese: { img: 'bun_bottom', sandwich: true, sides: 2, rate: 1 / 16, grill: 0.66, plate: 0.62, name: 'Grilled cheese', hitR: 0.32 },
-  // eggs fry in the pan; the top sets slowly on its own (flip for over easy)
+  // eggs fry in the pan; the top sets slowly on its own (over easy: no flip; fried: flip once)
   egg: { img: 'egg', egg: true, sides: 2, rate: 1 / 14, topRate: 0.45, grill: 0.64, plate: 0.62, name: 'Egg', hitR: 0.3 }
 };
 const isToasty = k => !!(MEAT[k] && (MEAT[k].bun || MEAT[k].sandwich));
@@ -114,15 +114,15 @@ const SHELVES = [[...COOKED, 'patty', 'hotdog', 'chicken', 'cheese', 'egg', 'ski
   [...COOKED, 'plate', 'bun_bottom', 'bun_top', 'bun_hotdog', 'cheese', 'lettuce', 'tomato', 'onion', 'pickle', 'bacon']];
 const TOOLSETS = [['flipper', 'tongs', 'knife', 'grillbrush', 'saucebrush'], ['tongs', 'knife', 'sauce']];
 const TOOL_TIP = {
-  flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up; let go to drop it. Swipe up fast to flip!',
-  tongs: 'Tongs: rest the tips on food and hold to grab it. Grab an end to swing it around, the middle to lift it. Swipe up fast to flip!',
+  flipper: 'Flipper: grab the handle. Rest the head on food and hold to scoop it up. While you hold it, flick up and let go to flip it!',
+  tongs: 'Tongs: rest the tips on food and hold to grab it. Grab an end to swing it around, the middle to lift it.',
   knife: 'Knife: move it onto grilled food, then tap the handle to peek inside.',
   grillbrush: 'Grill brush: drag it over the grate to scrub it clean.',
   saucebrush: 'Sauce brush: drag it over food to baste it in BBQ glaze.',
   sauce: 'Draw the sauce shape with your finger. Follow the dotted guide!'
 };
 const TOOL_TIP_PREP = {
-  tongs: 'Tongs: rest the tips on the sliced chicken and hold to pick it up, then carry it to the salad.',
+  tongs: 'Tongs: rest the tips on anything on the board and hold to pick it up (sliced chicken, a sandwich, a bun).',
   knife: 'Knife: saw the blade up and down across the chicken. Every stroke is a cut.',
   sauce: TOOL_TIP.sauce
 };
@@ -155,7 +155,7 @@ let plate = null;          // current plate
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.29';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.30';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -495,7 +495,7 @@ function stickyGunkUnder(it) {
 }
 const landOnGrill = it => { it.landed = time; };
 let skillet = null;                        // { x, y, rot }: the pan's bowl centre on the grill (grill units) and which way its handle points
-const SK = { h: 1.02, bowl: 0.343, floor: 0.32, off: 0.177 };   // the egg (0.64 grill radii, a bottom bun's size) fills the pan to its rim, like a ring mould   // art height, bowl radius, floor radius (grill radii): one egg fills the pan
+const SK = { h: 1.16, bowl: 0.39, floor: 0.364, off: 0.177 };   // the egg (0.64 grill radii, a bottom bun's size) fills the pan to its rim, like a ring mould   // art height, bowl radius, floor radius (grill radii): one egg fills the pan
 function inSkillet(q, r = SK.bowl) { return !!skillet && hyp(q.x - skillet.x, q.y - skillet.y) < r; }
 function panEggs() { return items.filter(i => i.inPan && i.st === 'grill'); }
 function clampSkillet(q) { const d = hyp(q.x, q.y), k = d > 0.42 ? 0.42 / d : 1; return { x: q.x * k, y: q.y * k }; }
@@ -951,21 +951,47 @@ window.addEventListener('keydown', e => {
   if (k === 'ArrowRight' || k === 'd') goScreen(1); if (k === 'ArrowLeft' || k === 'a') goScreen(0);   // D / → = Prep board, A / ← = Grill
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); if (!e.repeat) spaceAction(); }
 });
-// Space: flip what the Flipper or Tongs is lined up on (hot dogs get a quarter turn); with the Knife, peek
+// Space: flips the food the Flipper is holding (it goes back down where it was picked up, flipped); with the Knife, peek.
+// On a hot dog, Space grabs it right away while you hold the Flipper or Tongs on it.
 function spaceAction() {
   if (!settled() || screen !== 0) return;
-  const tool = curTool(), it = lidT < 0.4 ? wandItemAt(wandAt(0)) : null;
+  const tool = curTool();
   if (lidT >= 0.4) { toast('The lid is on! Tap its handle or Open to lift it.', 1.6); return; }
-  if (!it || it.st !== 'grill') { toast('Line the wand up with some food first.', 1.6); return; }
+  if (tool === 'flipper' && held && held.tool && held.item) { const g = gesture; if (g) g.flicked = true; flipHeld(g); return; }
+  const it = wandItemAt(wandAt(0));
+  if (!it || it.st !== 'grill') { toast(tool === 'flipper' ? 'Pick food up with the Flipper first, then press Space to flip it.' : 'Line the wand up with some food first.', 1.8); return; }
   if (tool === 'flipper' || tool === 'tongs') {
+    const g = gesture;
     if (MEAT[it.kind].quarter) {
-      // hot dogs: Space grabs right away (no waiting for the ring) while you're holding the wand on one
-      const g = gesture;
       if (g && g.kind === 'wand' && pointer.down && !held && !g.endDrag && g.dwellItem === it) { g.acted = true; wandGrab(g); }
       else toast('Hold the wand on the hot dog, then press Space to grab it.', 2.2);
     }
-    else flipItem(it);
+    else if (tool === 'flipper') toast('Pick it up with the Flipper first (hold until the ring fills), then press Space to flip.', 2.4);
   } else if (tool === 'knife') peek(it);
+}
+// a flick = let go while moving up fast (a sharp jerk over the last ~0.1 s), not over the shelf, tabs or bin.
+// Carrying food up to the shelf is slower and ends over the shelf, so it still just drops there.
+const FLICK_VY = -800, FLICK_DY = 35;   // in real screen pixels (per second / total), so it feels the same on a phone and a PC
+function isFlick(g, p) {
+  if (!g || !g.fl || g.fl.length < 2 || !held || held.origin.st !== 'grill' || lidT >= 0.4) return false;
+  const now = performance.now() / 1000, last = g.fl[g.fl.length - 1];
+  if (now - last.t > 0.08) return false;   // it stopped moving before letting go: a normal drop, not a flick
+  const pts = g.fl.filter(q => last.t - q.t <= 0.15), f = pts[0];
+  const dy = (Math.min(p.y, last.y) - f.y) * S, vy = dy / Math.max(0.016, last.t - f.t);   // logical px -> screen px
+  if (vy > FLICK_VY || dy > -FLICK_DY) return false;
+  const sp = { x: held.x, y: held.y }, w = toWorld(sp), bin = L.bins[screen];
+  if (inRect(sp, L.shelf) || inRect(p, L.shelf) || L.tabs.some(t => inRect(sp, t) || inRect(p, t)) || hyp(w.x - bin.x, w.y - bin.y) < bin.r * 1.25) return false;
+  return true;
+}
+// the Flipper is holding food it lifted from the grill: put it back down where it came from, flipped
+function flipHeld(g) {
+  const h = held; if (!h || !h.item) return false;
+  const it = h.item;
+  if (h.origin.st !== 'grill') { toast('Flip food on the grill: put it down first.', 1.8); return false; }
+  held = null; it.st = 'grill'; it.x = h.origin.x; it.y = h.origin.y;
+  if (g) { const W = wandAt(screen); if (g.rest) { W.x = g.rest.x; W.y = g.rest.y; } g.acted = true; }
+  if (it.kind === 'gcheese' && !it.built) { SFX.squish(); toast('Finish the sandwich first: cheese, then another bottom bun on top.', 2.4); return true; }
+  flipItem(it); return true;
 }
 
 function heldOffset() { return pointer.type === 'mouse' ? 0 : -60; }
@@ -982,8 +1008,7 @@ function foodHalf(it) { const m = MEAT[it.kind], R = L.grill.R; return m.vert ? 
 // the head has rested on food long enough: pick it up (or, with tongs near one end, hold that end)
 function wandGrab(g) {
   const it = g.dwellItem, W = wandAt(screen), tool = curTool(); g.dwellItem = null; g.dwell = 0;
-  if (!it || held) return;
-  if (it.kind === 'gcheese' && !it.built) { toast('Finish the sandwich first: bun, cheese, then another bottom bun.', 2.4); return; }
+  if (!it || held) return;   // anything can be picked up, even a sandwich that's still being built
   if (tool === 'tongs' && it.st === 'grill') {
     const c = grillToL(it.x, it.y), ox = W.x - c.x, oy = W.y - c.y, r = hyp(ox, oy);
     if (r > foodHalf(it) * 0.4) {     // grabbed by one end: drag it, pivoting around the other end
@@ -1081,7 +1106,6 @@ function onDown(e, p) {
   }
   if (sc) {
     sc = { ...sc, k: shelfKey(sc.k) };
-    if (lostSet.has(sc.k) || ((sc.k === 'tomato' || sc.k === 'onion') && lostSet.has('s_' + sc.k) && plateDish() === 'salad')) { toast('That topping fell off — it’s gone for this meal.', 2); SFX.click(); gesture.kind = 'none'; return; }
     const cost = priceOf(sc.k);
     if (cost > money) { toast('Not enough money for that! ($' + cost + ')', 2); SFX.sad(); gesture.kind = 'none'; return; }
     const ing = ING[sc.k];
@@ -1117,6 +1141,7 @@ function onMove(e, p) {
   const g = gesture, dx = p.x - g.last.x, dy = p.y - g.last.y, step = hyp(dx, dy);
   g.moved += step; g.last = { ...p }; g.path.push({ ...p });
   g.hist.push({ t: time, y: p.y }); while (g.hist.length > 2 && time - g.hist[0].t > 0.09) g.hist.shift();
+  const now = performance.now() / 1000; (g.fl = g.fl || []).push({ t: now, y: p.y }); while (g.fl.length > 2 && now - g.fl[0].t > 0.15) g.fl.shift();   // for the flick check
   // horizontal swipe from an empty spot changes station
   if (g.kind === 'maybePan' && !twist) {
     const sx = p.x - g.start.x, sy = p.y - g.start.y;
@@ -1133,11 +1158,7 @@ function onMove(e, p) {
   if (g.kind !== 'wand' || g.flicked) return;
   const tool = curTool(), fw = toWorld(p), W = wandAt(screen), prev = { x: W.x, y: W.y };
   const h0 = g.hist[0], vy = (p.y - h0.y) / Math.max(0.016, time - h0.t);
-  // a fast swipe up on the handle flips what the head is resting on (or what it's carrying)
-  if ((tool === 'flipper' || tool === 'tongs') && screen === 0 && vy < -1200 && lidT < 0.4 && !held && !g.endDrag) {
-    const it = g.dwellItem && g.dwell >= 0.12 && g.dwellItem.st === 'grill' ? g.dwellItem : null;   // only once the head has been resting on it
-    if (it) { W.x = g.rest.x; W.y = g.rest.y; g.flicked = true; g.acted = true; flipItem(it); return; }
-  }
+  // (flipping happens on release: see the flick check in onUp; only the Flipper flips, and only food it's holding)
   W.x = fw.x + g.off.x; W.y = fw.y + g.off.y;
   if (vy > -500) g.rest = { x: W.x, y: W.y };
   const tw = W, wstep = hyp(W.x - prev.x, W.y - prev.y);
@@ -1209,7 +1230,8 @@ function onUp(e, p) {
     }
     case 'wand': {
       const tool = curTool(), W = wandAt(screen), wasCarrying = !!(held && held.tool);
-      if (held && held.tool) dropHeld(g, false, dt);              // letting go drops it
+      if (held && held.tool && tool === 'flipper' && screen === 0 && isFlick(g, p)) flipHeld(g);   // flick up and let go = flip
+      else if (held && held.tool) dropHeld(g, false, dt);              // letting go drops it
       else if (g.endDrag) {
         const it = g.endDrag.it, sp = toScr(W), bin = L.bins[screen];
         if (inRect(sp, L.shelf) || inRect(sp, L.tabs[1])) sendToShelf(it, true);
@@ -1220,7 +1242,8 @@ function onUp(e, p) {
       else if (tool === 'knife' && screen === 1) { if (g.moved > 30) tryCut({ item: g.item, tpath: g.tpath }); else if (tap) toast('Saw the blade up and down across the chicken to slice it.', 2); }
       else if (tap) {
         if (tool === 'knife') { const it = lidT < 0.4 ? grillItemAt(W) : null; if (it) peek(it); else toast('Move the Knife onto grilled food, then tap the handle to peek inside.', 2.2); }
-        else if (tool === 'flipper' || tool === 'tongs') toast('Rest the ' + (tool === 'flipper' ? 'Flipper' : 'Tongs') + ' on food and hold to grab it. Swipe up fast on the handle to flip!', 2.6);
+        else if (tool === 'flipper') toast('Rest the Flipper on food and hold to scoop it up. While you hold it, flick up and let go to flip!', 2.8);
+        else if (tool === 'tongs') toast('Rest the Tongs on food and hold to grab it. Grab an end to swing it around.', 2.6);
       }
       tongsClosed = false; const off = wandOffScreen(screen); clampWand(screen); wandHomeIfOff(screen, off);
       if (screen === 0) pressTarget = null;   // pressing only lasts while you hold the Flipper
@@ -1312,7 +1335,7 @@ function dropHeld(g, tap, dt) {
       if (inPlate(w)) { if (placeMeatOnPlate(it, w)) return; back(); return; }
       if (onBoard(w)) {
         if (it.kind !== 'chicken' && it.kind !== 'gcheese') { toast('Only the chicken needs the cutting board \u2014 put it straight on the plate!', 2.4); back(); return; }
-        if (!sendToBoard(it, w)) back(); else if (!it.sliced) toast('Pick the Knife and swipe down across the chicken to slice it.', 3); return;
+        if (!sendToBoard(it, w)) back(); else if (it.kind === 'chicken' && !it.sliced) toast('Pick the Knife and swipe down across the chicken to slice it.', 3); return;
       }
       back(); return;
     }
@@ -1326,6 +1349,18 @@ function dropHeld(g, tap, dt) {
     back(); return;
   }
   dropIngredient(h, w, overShelf, overTab);
+}
+// one step of building a grilled cheese (on the board or on the grill): cheese, bacon if wanted, then the second bottom bun
+function addToSandwich(sw, h, w, payIf) {
+  const onGrill = sw.st === 'grill', c = onGrill ? grillToL(sw.x, sw.y) : boardPos(sw);
+  if (h.k === 'cheese') { if (sw.cheeseIn) { toast('It already has cheese!', 1.6); return; } sw.cheeseIn = true; payIf('cheese', w.x, w.y); SFX.squish(); return; }
+  if (h.k === 'bacon') { if (sw.bacon) { toast('It already has bacon!', 1.6); return; } sw.bacon = true; payIf('bacon', w.x, w.y); SFX.squish(); return; }
+  if (h.k === 'bun_bottom') {
+    if (!sw.cheeseIn) { toast('Cheese goes in the middle first!', 1.8); return; }
+    sw.built = true; payIf('bun_bottom', w.x, w.y); SFX.pop(); popText('Sandwich!', c.x, c.y - 80);
+    toast(onGrill ? 'Grill both sides: scoop it up with the Flipper, flick up and let go to flip!' : 'Now grill it: use the Tongs to put it on a Cooked spot, then onto the grill. Toast both sides!', 3.4); return;
+  }
+  toast('Grilled cheese: bottom bun, cheese' + (order.bacon ? ', bacon' : '') + ', then another bottom bun.', 2.2);
 }
 function dropIngredient(h, w, overShelf, overTab) {
   const payIf = (k, x, y) => { if (!h.prepaid) pay(k, x, y); };
@@ -1353,7 +1388,7 @@ function dropIngredient(h, w, overShelf, overTab) {
       const it = h.item; it.rot = rand(-0.5, 0.5); placeInPan(it); items.push(it); payIf('egg', w.x, w.y);
       particles.push({ type: 'fall', img: IMG.egg_cracked, x: w.x, y: w.y - 30, vx: rand(-40, 40), vy: -140, life: 0.8, max: 0.8, size: L.grill.R * 0.34, rot: rand(-0.4, 0.4), vr: rand(-3, 3) });
       SFX.chop(); SFX.squish(); noise(0.4, 4500, 0.18, 0.6);
-      if (!tipsSeen.egg) { tipsSeen.egg = 1; toast('Fried: cook it until it\u2019s set. Over easy: flip it once and take it off while the yolk is still soft.', 4); }
+      if (!tipsSeen.egg) { tipsSeen.egg = 1; toast('Over easy: don\u2019t flip it, take it off while the yolk is still soft. Fried: flip it once and cook it through.', 4); }
       return;
     }
     if (screen === 0 && inGrate(w) && inSkillet(lToGrill(w))) { toast('The pan is just for eggs!', 1.8); return; }
@@ -1369,8 +1404,8 @@ function dropIngredient(h, w, overShelf, overTab) {
     if (!overShelf) toast('Raw food goes on the grill!', 1.6);
     return;
   }
-  // ---- a bun dropped on a Cooked spot (Prep shelf) waits there to be toasted on the grill
-  const ckCell = screen === 1 && BUN_TOAST[h.k] ? L.shelfCells[1].find(c => COOKED.includes(c.k) && inRect(sp, c)) : null;
+  // ---- a bun dropped on a Cooked spot (either shelf) waits there to be toasted on the grill
+  const ckCell = BUN_TOAST[h.k] ? L.shelfCells[screen].find(c => COOKED.includes(c.k) && inRect(sp, c)) : null;
   if (ckCell) {
     const it = Object.assign(newMeat(BUN_TOAST[h.k]), { rot: 0 });
     if (!sendToShelf(it, false, COOKED.indexOf(ckCell.k))) return;
@@ -1379,35 +1414,47 @@ function dropIngredient(h, w, overShelf, overTab) {
     return;
   }
   if (overShelf || overTab) return; // cancelled
-  // ---- cheese onto a patty on the grill
-  if (h.k === 'cheese' && screen === 0) {
-    const it = inGrate(w) && lidT < 0.4 ? grillItemAt(w) : null;
-    if (it && it.kind === 'patty' && !it.cheese) {
-      const c = grillToL(it.x, it.y), sz = MEAT.patty.grill * L.grill.R;
-      const dx = (w.x - c.x) / sz, dy = (w.y - c.y) / sz, d = hyp(dx, dy);
-      const cov = circleOverlapFrac(d, 0.5, 0.5); if (cov < 0.2) { payIf('cheese', w.x, w.y); lostTopping('cheese', w.x, w.y, h.img, h.rot, sz); return; }
-      const acc = clamp(0.45 * cov + 0.55 * (1 - d / 0.5));
-      it.cheese = { dx, dy, rot: h.rot, melt: 0, acc }; payIf('cheese', w.x, w.y);
-      SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
-      if (!lidOn) toast('Put the lid on to melt the cheese!', 2.2);
+  // ---- the grill: cheese on a patty, a grilled cheese built right on the grill, buns to toast
+  if (screen === 0) {
+    if (!inGrate(w)) return;   // not on the grill: cancelled, nothing paid
+    if (lidT > 0.4) { toast('Open the lid first!', 1.6); return; }
+    const it = grillItemAt(w);
+    // a grilled cheese being built on the grill: cheese, bacon (if wanted), then the second bottom bun
+    if (it && it.kind === 'gcheese' && !it.built) { addToSandwich(it, h, w, payIf); return; }
+    // cheese on a toasting bottom bun on a grilled cheese order starts the grilled cheese right there
+    if (it && it.kind === 'tbun_bottom' && h.k === 'cheese' && order.dish === 'grilledcheese') {
+      const sw = Object.assign(newMeat('gcheese'), { x: it.x, y: it.y, rot: it.rot, st: 'grill', built: false, cheeseIn: false, bacon: false, landed: it.landed });
+      sw.sides[0] = it.sides[0]; sw.down = 0;   // the bun's toasting side stays down
+      items = items.map(i => i === it ? sw : i);
+      addToSandwich(sw, h, w, payIf); return;
+    }
+    if (h.k === 'cheese') {
+      if (it && it.kind === 'patty' && !it.cheese) {
+        const c = grillToL(it.x, it.y), sz = MEAT.patty.grill * L.grill.R;
+        const dx = (w.x - c.x) / sz, dy = (w.y - c.y) / sz, d = hyp(dx, dy);
+        const cov = circleOverlapFrac(d, 0.5, 0.5); if (cov < 0.2) { toast('Missed the patty! Try again.', 1.6); return; }
+        const acc = clamp(0.45 * cov + 0.55 * (1 - d / 0.5));
+        it.cheese = { dx, dy, rot: h.rot, melt: 0, acc }; payIf('cheese', w.x, w.y);
+        SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
+        if (!lidOn) toast('Put the lid on to melt the cheese!', 2.2);
+        return;
+      }
+      toast(order.dish === 'grilledcheese' ? 'Cheese goes on a patty, or on a bottom bun on the grill for a grilled cheese.' : 'Cheese goes on a patty on the grill.', 2.2); return;
+    }
+    if (BUN_TOAST[h.k]) {   // a bun carried over from the Prep shelf goes straight on the grill
+      const q = lToGrill(w);
+      if (inSkillet(q)) { toast('The pan is just for eggs!', 1.8); return; }
+      const d = hyp(q.x, q.y), k = d > 0.8 ? 0.8 / d : 1;
+      const b = Object.assign(newMeat(BUN_TOAST[h.k]), { st: 'grill', x: q.x * k, y: q.y * k, rot: h.rot || 0 });
+      landOnGrill(b); items.push(b); payIf(h.k, w.x, w.y); SFX.squish();
+      if (h.k === 'bun_bottom' && order.dish === 'grilledcheese' && !tipsSeen.gcGrill) { tipsSeen.gcGrill = 1; toast('Drop cheese on the bun to build the grilled cheese right here!', 3); }
       return;
     }
-    payIf('cheese', w.x, w.y); lostTopping('cheese', w.x, w.y, h.img, h.rot, MEAT.patty.grill * L.grill.R); return;
+    toast(ing.name + ' goes on the plate (Prep table).', 1.8); return;
   }
-  if (screen !== 1) return;
   // ---- grilled cheese: built on the cutting board (bottom bun, cheese, bacon if wanted, bottom bun), then grilled
   const sw = boardItem(), offPlate = onBoard(w) && !inPlate(w);
-  if (sw && sw.kind === 'gcheese' && !sw.built && (boardItemAt(w) || offPlate)) {
-    const c = boardPos(sw);
-    if (h.k === 'cheese' && !sw.cheeseIn) { sw.cheeseIn = true; payIf('cheese', w.x, w.y); SFX.squish(); return; }
-    if (h.k === 'bacon' && !sw.bacon) { sw.bacon = true; payIf('bacon', w.x, w.y); SFX.squish(); return; }
-    if (h.k === 'bun_bottom') {
-      if (!sw.cheeseIn) { toast('Cheese goes in the middle first!', 1.8); return; }
-      sw.built = true; payIf('bun_bottom', w.x, w.y); SFX.pop(); popText('Sandwich!', c.x, c.y - 80);
-      toast('Now grill it: use the Tongs to put it on a Cooked spot, then onto the grill. Toast both sides!', 3.4); return;
-    }
-    toast('Grilled cheese: bottom bun, cheese, then another bottom bun.', 2.2); return;
-  }
+  if (sw && sw.kind === 'gcheese' && !sw.built && (boardItemAt(w) || offPlate)) { addToSandwich(sw, h, w, payIf); return; }
   if (h.k === 'bun_bottom' && order.dish === 'grilledcheese' && !sw && offPlate) {
     const it = Object.assign(newMeat('gcheese'), { rot: 0, built: false, cheeseIn: false, bacon: false });
     if (!sendToBoard(it, w)) return;
@@ -1453,14 +1500,14 @@ function dropIngredient(h, w, overShelf, overTab) {
   if (h.k === 'bun_top' && plateDish() !== 'burger') { toast('Top buns are for burgers!', 1.8); return; }
   if (acc < 0) {
     if (isCap) { toast('Missed! Try again.', 1.6); return; }
+    if (!inPlate(w)) { toast('Missed the plate! Try again.', 1.6); SFX.click(); return; }   // nothing is lost or paid for
     payIf(h.k, w.x, w.y);
-    if (inPlate(w)) {
+    {
       plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: Math.min(sz * 0.75, 0.24), garnish: true });
       SFX.pop(); popText('Garnish!', w.x, w.y - 40, '#e9ffd9', 40); shapeCache = null;
       if (!tipsSeen.garnish) { tipsSeen.garnish = 1; toast('Garnishes on the plate rim earn style points when you serve!', 3); }
       return;
     }
-    lostTopping(h.k, w.x, w.y, h.img, h.rot, sz * L.plate.d); return;
   }
   plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: sz, acc, ...(asCap ? { cap: true } : {}) });
   payIf(h.k, w.x, w.y); SFX.squish(); popText(accLabel(acc), w.x, w.y - 50); addStars(accStars(acc), w.x, w.y - 20);
@@ -1491,6 +1538,7 @@ function placeMeatOnPlate(it, w) {
     return true;
   }
   if (it.kind === 'gcheese') {   // the grilled cheese is the whole dish: it sits right on the plate
+    if (!it.built) { toast('Finish the sandwich first: cheese' + (order.bacon ? ', bacon' : '') + ', then another bottom bun on top.', 2.4); return false; }
     if (plateBases().length) { toast('There\u2019s already food on this plate. Use Clear to start over.', 2.4); return false; }
     const pp = lToPlate(w), r = hyp(pp.x, pp.y), k = r > 0.14 ? 0.14 / r : 1;
     items = items.filter(i => i !== it); it.st = 'plate';
@@ -1616,13 +1664,16 @@ function styleScore() {
   pts += Math.min(6, deco / 12);
   return Math.min(24, Math.round(pts));
 }
-// fried = cooked through; over easy = flipped once, taken off while the yolk is still soft
+// over easy = not flipped, taken off while the yolk is still soft; fried = flipped once and cooked through
 function eggResult(it, style) {
   const v = eggVal(it);
   if (maxSide(it) >= BURNT) return { burnt: true, t: 'Burnt egg…', n: 0 };
   if (v < 0.35) return { fail: true, t: 'Raw egg!', n: 0 };
-  if (style === 'fried') return v >= 0.9 ? { t: 'Fried egg, cooked through', n: 1 } : { slip: true, t: 'Egg a bit runny (wanted fried)', n: 0.3 };
-  if (!it.flipped) return { slip: true, t: 'Wanted it over easy (flip it!)', n: 0.3 };
+  if (style === 'fried') {
+    if (!it.flipped) return { slip: true, t: 'Wanted it fried (flip it once!)', n: 0.3 };
+    return v >= 0.9 ? { t: 'Fried egg, cooked through', n: 1 } : { slip: true, t: 'Egg a bit runny (wanted fried)', n: 0.3 };
+  }
+  if (it.flipped) return { slip: true, t: 'Wanted it over easy (no flip!)', n: 0.3 };
   if (v > 0.95) return { slip: true, t: 'Over easy, but the yolk went hard', n: 0.3 };
   if (v < 0.55) return { slip: true, t: 'Egg a bit runny', n: 0.3 };
   return { t: 'Egg over easy', n: 1 };
@@ -1740,7 +1791,7 @@ function continueRun() {
   if (!r || r.v !== SAVE_V) { clearSave(); newRun(); return; }
   try {
     money = r.money; score = r.score; lives = r.lives; runOrders = r.runOrders; orderNo = r.orderNo; lastDishes = r.lastDishes || []; lastFail = r.lastFail || '';
-    seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); order = r.order; lostSet = new Set(r.lost || []);
+    seasonIdx = r.seasonIdx || 0; items = r.items || []; plate = r.plate || newPlate(); order = r.order; lostSet = new Set();   // toppings are never locked out any more
     grime = r.grime || 0; grimeMarks = r.grimeMarks || []; skillet = r.skillet || null; lidOn = !!r.lidOn; lidT = lidOn ? 1 : 0; time = r.time || 0;
     screen = r.screen || 0; camT = screen; sauceSel = r.sauceSel || sauceSel; nextId = Math.max(nextId, r.nextId || 1);
     wandPos = r.wandPos || [null, null]; tipsSeen = r.tipsSeen || tipsSeen; seenPrepHint = !!r.seenPrepHint;
