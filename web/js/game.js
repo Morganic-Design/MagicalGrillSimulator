@@ -157,7 +157,7 @@ let boardStacks = [];      // food stacks built on the cutting board: shaped lik
 let order = null, orderNo = 0, ordersServed = store.get('served', 0);
 let lostSet = new Set();
 let grime = 0, grimeBlobs = [], grimeMarks = [];
-const VERSION = 'v0.1.31';   // shown on the title screen; bump with every release (matches android versionName)
+const VERSION = 'v0.1.32';   // shown on the title screen; bump with every release (matches android versionName)
 let lidOn = false, lidT = 0;
 let held = null;           // dragged thing
 let gesture = null;        // current pointer gesture
@@ -547,7 +547,7 @@ function sandwichMelt(it) { return clamp((it.sides[0] + it.sides[1]) / 2 / PERFE
 function drawToasty(it, m, size, r, alpha) {
   if (m.sandwich && !it.built) {   // still being built on the board: bun (cut side up), cheese, bacon
     drawImg(IMG.bun_bottom, 0, 0, size, r, alpha);
-    if (it.cheeseIn) drawImg(IMG.top_cheese, size * 0.02, -size * 0.02, size * 0.86, r + 0.35, alpha);
+    if (it.cheeseIn) drawTinted(IMG.top_cheese, size * 0.02, -size * 0.02, size * (0.86 + sandwichMelt(it) * 0.08), r + 0.35, '#ff9d00', sandwichMelt(it) * 0.25, alpha);
     if (it.bacon) drawImg(IMG.top_bacon, -size * 0.03, size * 0.03, size * 0.92, r - 0.5, alpha);
     return;
   }
@@ -620,6 +620,7 @@ function drawChickenSliced(it, x, y, size, rot, alpha = 1) {
 function withStack(s, fn) { const keep = plate; plate = s; try { return fn(); } finally { plate = keep; } }
 function newStack(w) { const P = L.plate; return { layers: [], strokes: [], x: 0, alpha: 1, leaving: false, placed: true, stack: true, ox: (w.x - P.cx) / P.d, oy: (w.y - P.cy) / P.d }; }
 function stackFood(s) { return s.layers.filter(l => !l.garnish); }
+function closedStack(s) { return stackFood(s).some(l => l.cap || l.k === 'bun_top'); }   // has its lid: locked
 function isBaseLayer(l) { return !l.garnish && !l.cap && !!ING[l.k] && ING[l.k].type === 'base'; }
 function layerHit(s, w, l) { const c = withStack(s, () => plateToL(l.x, l.y)); return hyp(w.x - c.x, w.y - c.y) < Math.max(0.16, l.size * 0.45) * L.plate.d; }
 // the stack (a board stack, or the plate) under a point
@@ -649,10 +650,10 @@ function liftFromStack(l, W, tool) {
   const food = stackFood(s), salad = withStack(s, () => plateDish()) === 'salad';
   if (salad && tool === 'flipper') { if (s === plate) liftPlate(W); return; }   // scooping a salad lifts the plate
   let take;
-  if (isBaseLayer(l) || tool === 'flipper') take = food.slice();
+  if (isBaseLayer(l) || tool === 'flipper' || closedStack(s)) take = s.layers.filter(x => !x.garnish || x.onFood);   // a closed sandwich moves as one (with garnish sitting on it)
   else if (salad) take = [l];
   else { const i = s.layers.indexOf(l); take = s.layers.slice(i).filter(x => !x.garnish && (x === l || hyp(x.x - l.x, x.y - l.y) < (x.size + l.size) * 0.5)); }
-  const whole = take.length === food.length;
+  const whole = food.every(x => take.includes(x));
   const o = { st: 'stack', s, layers: s.layers.slice(), strokes: s.strokes.slice(), wasIn: boardStacks.includes(s),
     pos: take.map(x => [x.x, x.y]), after: s.strokes.map(k => k.after), pts: whole ? s.strokes.map(k => k.pts.map(q => q.slice())) : null };
   const strokes = whole ? s.strokes.slice() : [];
@@ -693,6 +694,11 @@ function mergeStack(st, tgt, w) {
   const hasBase = st.layers.some(isBaseLayer), tf = stackFood(tgt);
   if (hasBase && tf.some(isBaseLayer)) { toast(tgt === plate ? 'There’s already food on this plate.' : 'There’s already food there.', 2); return false; }
   if (!hasBase && !tf.length && tgt === plate) { toast('Put a bun or the greens on the plate first!', 2); return false; }
+  if (!hasBase && closedStack(tgt)) {
+    if (st.layers.some(l => l.item || BUN_TOAST[l.k] || l.cap)) { toast('That sandwich is already closed!', 1.8); return false; }
+    st.layers.forEach(l => { l.garnish = true; l.onFood = true; l.size = Math.min(l.size * 0.75, 0.24); });
+    popText('Garnish!', w.x, w.y - 40, '#e9ffd9', 40);
+  }
   const pp = withStack(tgt, () => lToPlate(w));
   let ox = pp.x, oy = pp.y;
   if (hasBase && tgt === plate) { const r = hyp(ox, oy), k = r > 0.14 ? 0.14 / r : 1; ox *= k; oy *= k; }
@@ -725,7 +731,7 @@ function itemToStack(it, w) {
     if (stackFood(plate).length) { toast('There’s already food there.', 2); return false; }
     plate.layers.push({ k: 'bun_bottom', img: 'bun_bottom', x: pp.x, y: pp.y, rot: 0, size: ING.bun_bottom.size, toast: it.sides[it.down] });
     const b = plate.layers[plate.layers.length - 1];
-    if (it.cheeseIn) plate.layers.push({ k: 'cheese', img: 'top_cheese', x: pp.x, y: pp.y, rot: 0.35, size: ING.cheese.size, acc: 1, on: b });
+    if (it.cheeseIn) plate.layers.push({ k: 'cheese', img: 'top_cheese', x: pp.x, y: pp.y, rot: 0.35, size: ING.cheese.size, acc: 1, on: b, melt: sandwichMelt(it) });
     if (it.bacon) plate.layers.push({ k: 'bacon', img: 'top_bacon', x: pp.x, y: pp.y, rot: -0.5, size: ING.bacon.size, acc: 1, on: b });
     items = items.filter(i => i !== it); it.st = 'plate'; SFX.squish(); return true;
   }
@@ -1677,6 +1683,17 @@ function dropOnStack(h, w, payIf) {
   // an egg sandwich's second bottom bun is its lid
   const asCap = h.k === 'bun_bottom' && plateBases().some(b => b.k === 'bun_bottom');
   const isCap = h.k === 'bun_top' || asCap;
+  // ---- a closed sandwich (it has its lid) is locked: anything dropped on top is a garnish; sauce on top is fine
+  if (closedStack(plate) && (ing.type !== 'base' || asCap)) {
+    if (isCap || BUN_TOAST[h.k]) { toast('It\u2019s already closed!', 1.6); return; }
+    const onIt = placeAccuracy(pp, 0.02) >= 0;
+    if (!onIt && (plate.stack || !inPlate(w))) { toast('Missed! Try again.', 1.6); return; }
+    payIf(h.k, w.x, w.y);
+    plate.layers.push({ k: h.k, img: h.img, x: pp.x, y: pp.y, rot: h.rot, size: Math.min(ing.size * 0.75, 0.24), garnish: true, onFood: onIt });
+    SFX.pop(); popText('Garnish!', w.x, w.y - 40, '#e9ffd9', 40); shapeCache = null;
+    if (onIt && !tipsSeen.closedGarnish) { tipsSeen.closedGarnish = 1; toast('It\u2019s closed! Toppings on top are just garnish. Order toppings go inside, before the top bun.', 3.6); }
+    return;
+  }
   // ---- bases (they sit on top of any garnish already on the plate)
   if (ing.type === 'base' && !asCap) {
     if (!inPlate(w)) { toast('Put it on the plate!', 1.5); return; }
@@ -1737,6 +1754,7 @@ function placeMeatOnPlate(it, w) {
 }
 function placeMeatOnStack(it, w) {
   if (!plate.placed) { toast('Put a plate on the board first!', 2); return false; }
+  if (closedStack(plate) && !(it.kind === 'gcheese' && it.built && !stackFood(plate).length)) { toast('That sandwich is already closed!', 1.8); return false; }
   if (MEAT[it.kind].bun) return placeToastBun(it, w);
   if (it.kind === 'egg') {
     const bs = plateBases(), b = bs[0];
@@ -1944,6 +1962,9 @@ function serve() {
   const tpts = tb.reduce((a, l) => a + (l.toast >= BURNT ? 0 : l.toast >= PERFECT_LO && l.toast <= PERFECT_HI ? 3 : l.toast >= 0.4 ? 1 : 0), 0), nb = tb.filter(l => l.toast >= BURNT).length;
   if (tpts) add('Toasted bun' + (tb.length > 1 ? 's' : ''), tpts);
   if (nb) { add('Burnt bun' + (nb > 1 ? 's' : ''), 0, false); if (o.dish === 'eggsandwich') slip = true; }
+  // melted cheese is a bit of style too: +2 for each slice that's gooey (a grilled cheese counts its own melt)
+  const melts = plate.layers.filter(l => !l.garnish && (l.k === 'cheese' ? (l.melt || 0) >= 0.6 : l.item && l.item.kind === 'gcheese' && sandwichMelt(l.item) >= 0.9)).length;
+  if (melts) add('Melty cheese', melts * 2);
   const secs = time - o.start;
   if (!fail && !burnt) {
     add('Served!', 10);
@@ -2954,7 +2975,7 @@ loadAssets(() => {
     lb: () => ({ mode: LB.mode, status: LB.status, rows: LB.rows, rank: LB.rank, open: LB.open, local: localRuns() }),
     get state() { return { items, plate, order, held, money, lidOn, grime, summary, scene, screen, camT, score, lives, lost: [...lostSet], toasts: toasts.map(t => t.t) }; },
     setTool(s, t) { toolBy[s] = t; }, setSauce(v) { sauceSel = v; toolBy[1] = 'sauce'; }, L: () => L, cook(v) { items.forEach(i => i.sides = i.sides.map(() => v)); },
-    stacks: () => boardStacks.map(st => ({ layers: st.layers.map(l => l.k + (l.cap ? '(cap)' : '') + (l.garnish ? '(g)' : '')), strokes: st.strokes.length, c: withStack(st, () => plateCenter()) })), plateC: () => plateCenter(), stackLayerPos: (si, li) => { const st = si < 0 ? plate : boardStacks[si]; return withStack(st, () => { const l = st.layers[li]; return plateToL(l.x, l.y); }); },
+    stacks: () => boardStacks.map(st => ({ layers: st.layers.map(l => l.k + (l.cap ? '(cap)' : '') + (l.garnish ? '(g)' : '') + (l.melt ? '(melt ' + l.melt.toFixed(2) + ')' : '')), strokes: st.strokes.length, c: withStack(st, () => plateCenter()) })), plateC: () => plateCenter(), stackLayerPos: (si, li) => { const st = si < 0 ? plate : boardStacks[si]; return withStack(st, () => { const l = st.layers[li]; return plateToL(l.x, l.y); }); },
     newOrder, goScreen, setLives(n) { lives = n; }, setMoney(n) { money = n; }, wand: s => { const g = wandGeom(s); return { tip: { ...g.tip }, end: { ...g.end }, cam: camX() }; }, toScr, scr: () => ({ S, OX, OY }), get scene() { return scene; }, boardPos: () => { const it = boardItem(); return it ? boardPos(it) : null; }, placePlate() { plate.placed = true; plate.ox = 0; plate.oy = 0; }, setOrder(o) { Object.assign(order, o); shapeCache = null; }, closeSummary,
     bins: () => L.bins, music: () => Object.keys(musicBufs), track: () => musicPlaying, rate: () => musicSrc ? +musicSrc.playbackRate.value.toFixed(3) : 0, toScreen: (x, y) => ({ x: OX + (x - camX()) * S, y: OY + y * S }),
     guide: () => { const r = order.sauces.find(q => q.sauce === sauceSel); if (!r) return null; return guideFor(r).map(poly => poly.map(([x, y]) => { const p = plateToL(x, y); return [OX + (p.x - camX()) * S, OY + p.y * S]; })); }
